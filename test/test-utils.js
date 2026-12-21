@@ -970,6 +970,83 @@ assert(tauriBridgeSource.includes('afterprint'), 'tauriBridge exportPDF must lis
 assert(tauriBridgeSource.includes("'focus'"), 'tauriBridge exportPDF must listen for window focus after print');
 console.log('✓ Mode-independent offline export renderer & print lifecycle test passed');
 
+// Test 25: Task 7 ErrorBoundary, StatusBar cursor isolation, Editor dropTabState, and App.tsx listener/draft hardening
+const requiredTask7Keys = [
+  'errorBoundary.title',
+  'errorBoundary.desc',
+  'errorBoundary.reload',
+  'errorBoundary.copyDetails',
+  'errorBoundary.copied',
+  'status.historyUnavailable',
+  'status.autoSaveError'
+];
+for (const key of requiredTask7Keys) {
+  assert(translations.tr[key]?.length > 0, `Turkish translation for "${key}" must exist and be non-empty`);
+  assert(translations.en[key]?.length > 0, `English translation for "${key}" must exist and be non-empty`);
+}
+
+const errorBoundarySource = await fs.readFile(path.resolve('src/components/ErrorBoundary.tsx'), 'utf-8');
+assert(/getDerivedStateFromError/.test(errorBoundarySource), 'ErrorBoundary must implement getDerivedStateFromError');
+assert(/componentDidCatch/.test(errorBoundarySource), 'ErrorBoundary must implement componentDidCatch');
+assert(/window\.location\.reload/.test(errorBoundarySource), 'ErrorBoundary must provide reload action');
+assert(/navigator\.clipboard\.writeText/.test(errorBoundarySource), 'ErrorBoundary must copy error details to clipboard');
+assert(/getTranslation/.test(errorBoundarySource), 'ErrorBoundary must localize strings via translations');
+
+const mainSource = await fs.readFile(path.resolve('src/main.tsx'), 'utf-8');
+assert(
+  /<LanguageProvider>[\s\S]*<ErrorBoundary>[\s\S]*<App\s*\/>[\s\S]*<\/ErrorBoundary>[\s\S]*<\/LanguageProvider>/.test(mainSource),
+  'main.tsx must wrap <App /> with <ErrorBoundary> inside <LanguageProvider>'
+);
+
+const editorSource = await fs.readFile(path.resolve('src/components/Editor.tsx'), 'utf-8');
+assert(/dropTabState:\s*\(docId:\s*string\)\s*=>\s*void/.test(editorSource), 'EditorHandle must declare dropTabState');
+assert(/tabStatesRef\.current\.delete\(docId\)/.test(editorSource), 'Editor dropTabState must delete from tabStatesRef');
+assert(
+  /if\s*\(currentDocIdRef\.current\s*===\s*docId\)\s*\{\s*currentDocIdRef\.current\s*=\s*''/.test(editorSource),
+  'Editor dropTabState must clear currentDocIdRef when dropping the active tab'
+);
+
+const statusBarSource = await fs.readFile(path.resolve('src/components/StatusBar.tsx'), 'utf-8');
+assert(/export interface StatusBarHandle/.test(statusBarSource), 'StatusBar must export StatusBarHandle');
+assert(/forwardRef<StatusBarHandle,\s*StatusBarProps>/.test(statusBarSource), 'StatusBar must use forwardRef<StatusBarHandle, StatusBarProps>');
+assert(/setCursorPos:\s*\(line:\s*number,\s*col:\s*number\)\s*=>\s*void/.test(statusBarSource), 'StatusBarHandle must expose setCursorPos');
+assert(/useState\(\{\s*line:\s*1,\s*col:\s*1\s*\}\)/.test(statusBarSource), 'StatusBar must own cursorPos state internally');
+assert(!/cursorPos\??\s*:\s*\{/.test(statusBarSource), 'StatusBarProps must no longer take cursorPos prop');
+assert(/historyUnavailable/.test(statusBarSource), 'StatusBar must support historyUnavailable warning badge');
+assert(/autoSaveError/.test(statusBarSource), 'StatusBar must support autoSaveError warning badge');
+
+const appSource = await fs.readFile(path.resolve('src/App.tsx'), 'utf-8');
+assert(!/useState\(\{\s*line:\s*1,\s*col:\s*1\s*\}\)/.test(appSource), 'App.tsx must not hold cursorPos in React state');
+assert(/statusBarRef\.current\?\.setCursorPos\(line,\s*col\)/.test(appSource), 'App.tsx must forward cursor updates via statusBarRef');
+assert(/editorRef\.current\?\.dropTabState\(id\)/.test(appSource), 'App.tsx handleCloseTab must call editorRef.current?.dropTabState(id)');
+assert(/getAppDiagnostics/.test(appSource), 'App.tsx must fetch app diagnostics on mount');
+assert(/sessionLoadDrafts/.test(appSource), 'App.tsx must load session drafts from SQLite on Tauri startup');
+assert(/sessionSaveDrafts/.test(appSource), 'App.tsx must persist session drafts via SQLite in Tauri mode');
+assert(/sessionGetPrefs/.test(appSource), 'App.tsx must read session prefs to guard one-time migration');
+assert(/sessionSetPref/.test(appSource), 'App.tsx must persist migration flag via sessionSetPref');
+assert(/migrated_local_storage_v1/.test(appSource), 'App.tsx must guard localStorage migration with migrated_local_storage_v1');
+assert(/sessionHydratedRef/.test(appSource), 'App.tsx must guard against clobbering session_drafts before hydration');
+
+// Verify handleNewFile is draft-only (zero disk pre-creation calls)
+const handleNewFileMatch = appSource.match(/const handleNewFile = useCallback\(([\s\S]*?)\n  \}, \[[^\]]*\]\);/);
+assert(handleNewFileMatch, 'Could not locate handleNewFile in App.tsx');
+const handleNewFileBody = handleNewFileMatch[1];
+assert(!/getDefaultDocumentsDir|getDocumentsDir|getAvailablePath|writeFile/.test(handleNewFileBody), 'handleNewFile must be draft-only without disk pre-creation');
+assert(/filePath:\s*undefined/.test(handleNewFileBody), 'handleNewFile must create draft tab with filePath: undefined');
+assert(/savedContent:\s*''/.test(handleNewFileBody), 'handleNewFile must set savedContent to empty string');
+assert(/isModified:\s*false/.test(handleNewFileBody), 'handleNewFile must initialize untouched drafts as isModified: false');
+
+// Verify single-registration IPC listener effects ([] deps)
+const ipcEffectPatterns = [
+  { name: 'onWindowClosing', regex: /onWindowClosing\([\s\S]*?\n  \}, \[\]\);/ },
+  { name: 'onMenuCommand', regex: /onMenuCommand\([\s\S]*?\n  \}, \[\]\);/ },
+  { name: 'onFileDrop', regex: /onFileDrop\([\s\S]*?\n  \}, \[\]\);/ }
+];
+for (const { name, regex } of ipcEffectPatterns) {
+  assert(regex.test(appSource), `App.tsx ${name} effect must register once with [] deps`);
+}
+console.log('✓ Task 7 ErrorBoundary, StatusBar isolation, Editor dropTabState, and App.tsx hardening test passed');
+
 console.log('\nAll automated tests passed successfully! 🎉');
 
 

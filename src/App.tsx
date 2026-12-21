@@ -5,7 +5,7 @@ import { TabBar } from './components/TabBar';
 import { FormattingBar } from './components/FormattingBar';
 import { Editor, EditorHandle } from './components/Editor';
 import { Preview } from './components/Preview';
-import { StatusBar } from './components/StatusBar';
+import { StatusBar, StatusBarHandle } from './components/StatusBar';
 import { CommandPalette, CommandItem } from './components/CommandPalette';
 import { ExportModal } from './components/ExportModal';
 import { OCRModal } from './components/OCRModal';
@@ -19,8 +19,10 @@ import {
   ThemeMode,
   HistorySettings,
   HistoryStats,
-  RecoverFileResult
+  RecoverFileResult,
+  SessionDraftRecord
 } from './types/electron';
+import { isTauri } from './api/tauriBridge';
 import { DEFAULT_WELCOME_MARKDOWN } from './utils/defaultDocument';
 import { useTranslation } from './i18n/LanguageContext';
 import { 
@@ -95,6 +97,72 @@ const STORAGE_KEYS = {
   DISMISSED_PROMPT: 'openmd-dismissed-save-prompt'
 };
 
+const PREF_MIGRATED_LOCAL_STORAGE = 'migrated_local_storage_v1';
+
+function createWelcomeTab(): Tab {
+  return {
+    id: 'tab-welcome',
+    title: 'Hoş Geldiniz.md',
+    content: DEFAULT_WELCOME_MARKDOWN,
+    savedContent: DEFAULT_WELCOME_MARKDOWN,
+    isModified: false
+  };
+}
+
+function parseStoredTabs(raw: string | null): Tab[] | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    const valid = parsed.filter(
+      (item): item is Tab =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof item.id === 'string' &&
+        typeof item.title === 'string' &&
+        typeof item.content === 'string' &&
+        typeof item.savedContent === 'string' &&
+        typeof item.isModified === 'boolean'
+    );
+    return valid.length > 0 ? valid : null;
+  } catch (e) {
+    console.warn('Failed to parse saved tabs session:', e);
+    return null;
+  }
+}
+
+function saveTabsToLocalStorage(tabsToSave: Tab[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.TABS, JSON.stringify(tabsToSave));
+  } catch (e) {
+    console.warn('Failed to save tabs session:', e);
+  }
+}
+
+function tabToDraft(tab: Tab, sortOrder: number): SessionDraftRecord {
+  return {
+    tabId: tab.id,
+    title: tab.title,
+    filePath: tab.filePath ?? null,
+    content: tab.content,
+    savedContent: tab.savedContent,
+    isModified: tab.isModified,
+    sortOrder,
+    updatedAt: Date.now()
+  };
+}
+
+function draftToTab(draft: SessionDraftRecord): Tab {
+  return {
+    id: draft.tabId,
+    title: draft.title,
+    filePath: draft.filePath ?? undefined,
+    content: draft.content,
+    savedContent: draft.savedContent,
+    isModified: draft.isModified
+  };
+}
+
 export const App: React.FC = () => {
   const { t, language } = useTranslation();
 
@@ -103,28 +171,13 @@ export const App: React.FC = () => {
     return (localStorage.getItem(STORAGE_KEYS.THEME) as ThemeMode) || 'dark';
   });
 
-  // Tabs state with session restoration
+  // Tabs state with session restoration (SQLite on Tauri, localStorage on web)
   const [tabs, setTabs] = useState<Tab[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.TABS);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      }
-    } catch (e) {
-      console.warn('Failed to parse saved tabs session:', e);
+    if (!isTauri()) {
+      const savedTabs = parseStoredTabs(localStorage.getItem(STORAGE_KEYS.TABS));
+      if (savedTabs) return savedTabs;
     }
-    return [
-      {
-        id: 'tab-welcome',
-        title: 'Hoş Geldiniz.md',
-        content: DEFAULT_WELCOME_MARKDOWN,
-        savedContent: DEFAULT_WELCOME_MARKDOWN,
-        isModified: false
-      }
-    ];
+    return [createWelcomeTab()];
   });
 
   const [activeTabId, setActiveTabId] = useState<string>(() => {
@@ -194,10 +247,20 @@ export const App: React.FC = () => {
   });
   const [fileTree, setFileTree] = useState<FileItem[]>([]);
 
-  // Editor cursor & scroll
-  const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
+  // Diagnostics & status warnings
+  const [historyUnavailable, setHistoryUnavailable] = useState(false);
+  const [autoSaveError, setAutoSaveError] = useState<string | null>(null);
+
+  // Editor & status bar refs (cursorPos is isolated inside StatusBar)
   const editorRef = useRef<EditorHandle>(null);
+  const statusBarRef = useRef<StatusBarHandle>(null);
   const previewScrollRef = useRef<HTMLDivElement>(null);
+
+  // Session hydration guards for Tauri SQLite drafts
+  const sessionHydratedRef = useRef<boolean>(!isTauri());
+  const useLocalStorageDraftsRef = useRef<boolean>(!isTauri());
+  const initialTabsRef = useRef<Tab[]>(tabs);
+  const dirtyBeforeHydrationRef = useRef<boolean>(false);
 
   // Active tab helper
   const activeTab = useMemo(() => {
@@ -234,13 +297,179 @@ export const App: React.FC = () => {
     }
   }, [theme]);
 
+  // Fetch startup diagnostics (e.g. SQLite history DB availability)
+  useEffect(() => {
+    let cancelled = false;
+    const api = window.electronAPI;
+    if (!isTauri() || !api?.getAppDiagnostics) return;
+
+    api.getAppDiagnostics()
+      .then((diag) => {
+        if (!cancelled) {
+          setHistoryUnavailable(!diag.historyAvailable);
+        }
+      })
+      .catch((err) => {
+        console.warn('Failed to load app diagnostics:', err);
+        if (!cancelled) {
+          setHistoryUnavailable(true);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Hydrate desktop session drafts from SQLite (with one-time localStorage migration & fallback)
+  useEffect(() => {
+    if (!isTauri()) return;
+    const api = window.electronAPI;
+    if (!api?.sessionLoadDrafts || !api?.sessionGetPrefs || !api?.sessionSetPref) {
+      useLocalStorageDraftsRef.current = true;
+      const legacyTabs = parseStoredTabs(localStorage.getItem(STORAGE_KEYS.TABS));
+      if (legacyTabs && !dirtyBeforeHydrationRef.current) {
+        setTabs(legacyTabs);
+        const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
+        setActiveTabId(savedActive && legacyTabs.some(tab => tab.id === savedActive) ? savedActive : legacyTabs[0].id);
+      }
+      sessionHydratedRef.current = true;
+      return;
+    }
+
+    let cancelled = false;
+
+    const persistDraftsNow = (tabsToSave: Tab[]) => {
+      if (!api.sessionSaveDrafts) {
+        saveTabsToLocalStorage(tabsToSave);
+        return;
+      }
+      api.sessionSaveDrafts(tabsToSave.map((tab, index) => tabToDraft(tab, index))).catch((err) => {
+        console.warn('Failed to save session drafts to SQLite, falling back to localStorage:', err);
+        saveTabsToLocalStorage(tabsToSave);
+      });
+    };
+
+    const hydrate = async () => {
+      try {
+        const drafts = await api.sessionLoadDrafts();
+        if (cancelled) return;
+
+        if (drafts.length > 0) {
+          const restoredTabs = [...drafts]
+            .sort((a, b) => a.sortOrder - b.sortOrder)
+            .map(draftToTab);
+          if (!dirtyBeforeHydrationRef.current) {
+            const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
+            const nextActiveId = savedActive && restoredTabs.some(tab => tab.id === savedActive)
+              ? savedActive
+              : restoredTabs[0].id;
+            setTabs(restoredTabs);
+            setActiveTabId(nextActiveId);
+          } else {
+            persistDraftsNow(latestHandlersRef.current.tabs);
+          }
+          sessionHydratedRef.current = true;
+          return;
+        }
+
+        // DB is empty: check whether one-time legacy localStorage migration already ran
+        const prefs = await api.sessionGetPrefs();
+        if (cancelled) return;
+
+        if (prefs[PREF_MIGRATED_LOCAL_STORAGE] !== 'true') {
+          const legacyTabs = parseStoredTabs(localStorage.getItem(STORAGE_KEYS.TABS));
+          if (legacyTabs) {
+            if (!dirtyBeforeHydrationRef.current) {
+              try {
+                await api.sessionSaveDrafts(legacyTabs.map((tab, index) => tabToDraft(tab, index)));
+                if (cancelled) return;
+                await api.sessionSetPref(PREF_MIGRATED_LOCAL_STORAGE, 'true').catch((err) => {
+                  console.warn('Failed to persist migration flag:', err);
+                });
+                if (cancelled) return;
+                const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
+                const nextActiveId = savedActive && legacyTabs.some(tab => tab.id === savedActive)
+                  ? savedActive
+                  : legacyTabs[0].id;
+                setTabs(legacyTabs);
+                setActiveTabId(nextActiveId);
+              } catch (saveErr) {
+                console.warn('Failed to migrate localStorage tabs to SQLite, using localStorage fallback:', saveErr);
+                if (cancelled) return;
+                useLocalStorageDraftsRef.current = true;
+                const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
+                const nextActiveId = savedActive && legacyTabs.some(tab => tab.id === savedActive)
+                  ? savedActive
+                  : legacyTabs[0].id;
+                setTabs(legacyTabs);
+                setActiveTabId(nextActiveId);
+              }
+            } else {
+              persistDraftsNow(latestHandlersRef.current.tabs);
+              api.sessionSetPref(PREF_MIGRATED_LOCAL_STORAGE, 'true').catch((err) => {
+                console.warn('Failed to persist migration flag:', err);
+              });
+            }
+          } else {
+            api.sessionSetPref(PREF_MIGRATED_LOCAL_STORAGE, 'true').catch((err) => {
+              console.warn('Failed to persist migration flag:', err);
+            });
+            if (dirtyBeforeHydrationRef.current) {
+              persistDraftsNow(latestHandlersRef.current.tabs);
+            }
+          }
+        } else if (dirtyBeforeHydrationRef.current) {
+          persistDraftsNow(latestHandlersRef.current.tabs);
+        }
+
+        sessionHydratedRef.current = true;
+      } catch (err) {
+        console.warn('Failed to load session drafts from SQLite, falling back to localStorage:', err);
+        if (cancelled) return;
+        useLocalStorageDraftsRef.current = true;
+        if (!dirtyBeforeHydrationRef.current) {
+          const legacyTabs = parseStoredTabs(localStorage.getItem(STORAGE_KEYS.TABS));
+          if (legacyTabs) {
+            const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
+            const nextActiveId = savedActive && legacyTabs.some(tab => tab.id === savedActive)
+              ? savedActive
+              : legacyTabs[0].id;
+            setTabs(legacyTabs);
+            setActiveTabId(nextActiveId);
+          }
+        } else {
+          saveTabsToLocalStorage(latestHandlersRef.current.tabs);
+        }
+        sessionHydratedRef.current = true;
+      }
+    };
+
+    void hydrate();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Debounced session persistence synchronization
   useEffect(() => {
+    if (!sessionHydratedRef.current) {
+      if (tabs !== initialTabsRef.current) {
+        dirtyBeforeHydrationRef.current = true;
+      }
+      return;
+    }
+
     const timer = setTimeout(() => {
-      try {
-        localStorage.setItem(STORAGE_KEYS.TABS, JSON.stringify(tabs));
-      } catch (e) {
-        console.warn('Failed to save tabs session:', e);
+      const api = window.electronAPI;
+      if (isTauri() && !useLocalStorageDraftsRef.current && api?.sessionSaveDrafts) {
+        const drafts = tabs.map((tab, index) => tabToDraft(tab, index));
+        api.sessionSaveDrafts(drafts).catch((err) => {
+          console.warn('Failed to save session drafts to SQLite, falling back to localStorage:', err);
+          saveTabsToLocalStorage(tabs);
+        });
+      } else {
+        saveTabsToLocalStorage(tabs);
       }
     }, 400);
 
@@ -248,6 +477,7 @@ export const App: React.FC = () => {
   }, [tabs]);
 
   useEffect(() => {
+    if (!sessionHydratedRef.current) return;
     localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, activeTabId);
   }, [activeTabId]);
 
@@ -441,6 +671,7 @@ export const App: React.FC = () => {
 
         if (finalPath) {
           await window.electronAPI.writeFile(finalPath, contentToWrite, 'autosave');
+          setAutoSaveError(null);
           setTabs(prev => prev.map(t => {
             if (t.id === targetTabId) {
               return {
@@ -459,6 +690,8 @@ export const App: React.FC = () => {
           }
         }
       } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setAutoSaveError(msg || 'Auto-save error');
         console.error('Auto-save error:', err);
       }
     }, 1000);
@@ -488,77 +721,33 @@ export const App: React.FC = () => {
     }
   };
 
-  // Safe new file creation with instant on-disk auto-save and collision-free naming
-  const handleNewFile = useCallback(async () => {
-    const newId = `tab-${Date.now()}`;
+  // Draft-only new tab creation (no pre-created file on disk; persisted via session_drafts)
+  const handleNewFile = useCallback(() => {
+    const newId = createTabId();
     const untitledPrefix = t('app.untitled') || 'İsimsiz';
 
-    // 1. Determine target directory (Documents or active default save path)
-    let targetDir = defaultSavePath;
-    if (!targetDir && window.electronAPI) {
-      try {
-        const docFn = window.electronAPI.getDefaultDocumentsDir || window.electronAPI.getDocumentsDir;
-        if (docFn) {
-          targetDir = await docFn();
-          if (targetDir) {
-            setDefaultSavePath(targetDir);
-            localStorage.setItem(STORAGE_KEYS.DEFAULT_SAVE_PATH, targetDir);
-          }
-        }
-      } catch (err) {
-        console.warn('Failed to resolve target directory for new file:', err);
-      }
-    }
-
-    // 2. Collect all existing open tab titles to avoid collisions with open unsaved/saved tabs
-    const existingTitles = tabs.map(t => t.title);
-    tabs.forEach(t => {
-      if (t.filePath) existingTitles.push(getBasename(t.filePath));
+    // Collect existing open tab titles to avoid collisions with open tabs
+    const existingTitles = tabs.map(tab => tab.title);
+    tabs.forEach(tab => {
+      if (tab.filePath) existingTitles.push(getBasename(tab.filePath));
     });
 
-    const candidateTitle = getNextUntitledTitle(existingTitles, untitledPrefix);
-    let finalTitle = candidateTitle;
-    let finalFilePath: string | undefined = undefined;
-
-    // 3. Resolve candidate with disk file collision check
-    if (targetDir && window.electronAPI?.getAvailablePath) {
-      try {
-        finalFilePath = await window.electronAPI.getAvailablePath(targetDir, candidateTitle);
-        finalTitle = getBasename(finalFilePath);
-      } catch (e) {
-        console.warn('Failed to resolve available path on disk:', e);
-      }
-    }
-
+    const finalTitle = getNextUntitledTitle(existingTitles, untitledPrefix);
     const initialContent = `# ${finalTitle.replace(/\.md$/, '')}\n\n`;
-
-    // 4. Automatically save file to disk immediately upon tab creation
-    if (finalFilePath && window.electronAPI?.writeFile) {
-      try {
-        await window.electronAPI.writeFile(finalFilePath, initialContent, 'initial');
-      } catch (e) {
-        console.error('Failed to pre-create new file on disk:', e);
-      }
-    }
 
     const newTab: Tab = {
       id: newId,
       title: finalTitle,
-      filePath: finalFilePath,
+      filePath: undefined,
       content: initialContent,
-      savedContent: initialContent,
+      savedContent: '',
       isModified: false
     };
 
     setTabs(prev => [...prev, newTab]);
     setActiveTabId(newId);
     setTimeout(() => editorRef.current?.focus(), 60);
-
-    // Refresh tree if created inside workspace
-    if (rootFolderPath && finalFilePath?.startsWith(rootFolderPath)) {
-      handleRefreshTree();
-    }
-  }, [tabs, defaultSavePath, rootFolderPath, handleRefreshTree, t]);
+  }, [tabs, t]);
 
   const openFileInTab = useCallback((filePath: string, name: string, content: string) => {
     const existing = tabs.find(t => t.filePath === filePath);
@@ -819,6 +1008,7 @@ export const App: React.FC = () => {
           await window.electronAPI.writeFile(targetPath, contentToWrite, 'manual');
         }
 
+        setAutoSaveError(null);
         const fileName = getBasename(targetPath) || activeTab.title;
         setTabs(prev => prev.map(t => {
           if (t.id === activeTab.id) {
@@ -858,6 +1048,8 @@ export const App: React.FC = () => {
       const confirmClose = window.confirm(t('app.confirmCloseModified', { title: tabToClose.title }));
       if (!confirmClose) return;
     }
+
+    editorRef.current?.dropTabState(id);
 
     if (tabs.length <= 1) {
       const newId = `tab-${Date.now()}`;
@@ -1111,12 +1303,46 @@ export const App: React.FC = () => {
   const handleZoomOut = () => setFontSize(prev => Math.max(11, prev - 1));
   const handleResetZoom = () => setFontSize(14);
 
+  const handleCursorChange = useCallback((line: number, col: number) => {
+    statusBarRef.current?.setCursorPos(line, col);
+  }, []);
+
+  // Keep latest handlers and state in a ref so native IPC listeners register only once
+  const latestHandlersRef = useRef({
+    handleNewFile,
+    handleOpenFile,
+    handleOpenFolder,
+    handleCloseWorkspace,
+    handleSaveFile,
+    handleCloseTab,
+    handleInsertFormat,
+    openHistoryModal,
+    openFileInTab,
+    tabs,
+    activeTabId,
+    filterMdOnly
+  });
+  latestHandlersRef.current = {
+    handleNewFile,
+    handleOpenFile,
+    handleOpenFolder,
+    handleCloseWorkspace,
+    handleSaveFile,
+    handleCloseTab,
+    handleInsertFormat,
+    openHistoryModal,
+    openFileInTab,
+    tabs,
+    activeTabId,
+    filterMdOnly
+  };
+
   // App Close Interception (Task 2)
   useEffect(() => {
     if (!window.electronAPI) return;
 
     const cleanup = window.electronAPI.onWindowClosing(() => {
-      const hasUnsaved = tabs.some(t => t.isModified);
+      const hasUnsaved = latestHandlersRef.current.tabs.some(t => t.isModified);
       if (hasUnsaved) {
         setPendingCloseAction('window');
         setUnsavedModalOpen(true);
@@ -1126,7 +1352,7 @@ export const App: React.FC = () => {
     });
 
     return cleanup;
-  }, [tabs]);
+  }, []);
 
   // Web fallback beforeunload warning
   useEffect(() => {
@@ -1242,15 +1468,16 @@ export const App: React.FC = () => {
     if (!window.electronAPI) return;
 
     const cleanup = window.electronAPI.onMenuCommand((cmd) => {
+      const h = latestHandlersRef.current;
       switch (cmd) {
-        case 'new-file': handleNewFile(); break;
-        case 'open-file': handleOpenFile(); break;
-        case 'open-folder': handleOpenFolder(); break;
-        case 'close-workspace': handleCloseWorkspace(); break;
-        case 'save-file': handleSaveFile(false); break;
-        case 'save-file-as': handleSaveFile(true); break;
-        case 'version-history': openHistoryModal('current'); break;
-        case 'close-tab': handleCloseTab(activeTabId); break;
+        case 'new-file': h.handleNewFile(); break;
+        case 'open-file': h.handleOpenFile(); break;
+        case 'open-folder': h.handleOpenFolder(); break;
+        case 'close-workspace': h.handleCloseWorkspace(); break;
+        case 'save-file': h.handleSaveFile(false); break;
+        case 'save-file-as': h.handleSaveFile(true); break;
+        case 'version-history': h.openHistoryModal('current'); break;
+        case 'close-tab': h.handleCloseTab(h.activeTabId); break;
         case 'toggle-sidebar': setSidebarOpen(prev => !prev); break;
         case 'view-editor': setViewMode('editor'); break;
         case 'view-split': setViewMode('split'); break;
@@ -1264,26 +1491,16 @@ export const App: React.FC = () => {
           setOcrModalOpen(true);
           break;
         case 'find': editorRef.current?.openFind(); break;
-        case 'format-bold': handleInsertFormat('**', '**', 'bold text'); break;
-        case 'format-italic': handleInsertFormat('*', '*', 'italic text'); break;
-        case 'format-code': handleInsertFormat('```\n', '\n```', '// code'); break;
-        case 'format-math': handleInsertFormat('$$\n', '\n$$', 'E = mc^2'); break;
-        case 'format-link': handleInsertFormat('[', '](https://example.com)', 'link'); break;
+        case 'format-bold': h.handleInsertFormat('**', '**', 'bold text'); break;
+        case 'format-italic': h.handleInsertFormat('*', '*', 'italic text'); break;
+        case 'format-code': h.handleInsertFormat('```\n', '\n```', '// code'); break;
+        case 'format-math': h.handleInsertFormat('$$\n', '\n$$', 'E = mc^2'); break;
+        case 'format-link': h.handleInsertFormat('[', '](https://example.com)', 'link'); break;
       }
     });
 
     return cleanup;
-  }, [
-    activeTabId, 
-    handleNewFile, 
-    handleOpenFile, 
-    handleOpenFolder, 
-    handleCloseWorkspace,
-    handleSaveFile, 
-    handleCloseTab,
-    handleInsertFormat,
-    openHistoryModal
-  ]);
+  }, []);
 
   // Drag and Drop File & Folder Support
   useEffect(() => {
@@ -1302,7 +1519,7 @@ export const App: React.FC = () => {
           if (isMarkdownFileName(name)) {
             try {
               const content = await api.readFile(droppedPath);
-              openFileInTab(droppedPath, name, content);
+              latestHandlersRef.current.openFileInTab(droppedPath, name, content);
             } catch (e) {
               console.warn('Failed to open file:', droppedPath, e);
             }
@@ -1310,7 +1527,7 @@ export const App: React.FC = () => {
           }
 
           try {
-            const tree = await api.readDirectory(droppedPath, filterMdOnly);
+            const tree = await api.readDirectory(droppedPath, latestHandlersRef.current.filterMdOnly);
             if (Array.isArray(tree) && tree.length > 0) {
               setRootFolderPath(droppedPath);
               setFileTree(tree);
@@ -1344,7 +1561,7 @@ export const App: React.FC = () => {
         if (isMarkdownFileName(file.name)) {
           try {
             const content = await file.text();
-            openFileInTab(file.name, file.name, content);
+            latestHandlersRef.current.openFileInTab(file.name, file.name, content);
           } catch (e) {
             console.warn('Failed to open file:', file.name, e);
           }
@@ -1358,7 +1575,7 @@ export const App: React.FC = () => {
       window.removeEventListener('dragover', handleDragOver);
       window.removeEventListener('drop', handleDrop);
     };
-  }, [openFileInTab, filterMdOnly]);
+  }, []);
 
   // Keep refs for smooth mouseup localStorage persistence
   const splitRatioRef = useRef(splitRatio);
@@ -1768,7 +1985,7 @@ export const App: React.FC = () => {
                   onImageSaved={handleRefreshTree}
                   onChange={handleContentChange}
                   onScroll={handleEditorScroll}
-                  onCursorChange={(line, col) => setCursorPos({ line, col })}
+                  onCursorChange={handleCursorChange}
                 />
               </div>
             )}
@@ -1808,11 +2025,13 @@ export const App: React.FC = () => {
           </div>
 
           {/* Status Bar */}
-          <StatusBar 
-            stats={stats} 
-            cursorPos={cursorPos}
+          <StatusBar
+            ref={statusBarRef}
+            stats={stats}
             fontSize={fontSize}
             autoSave={autoSaveEnabled}
+            historyUnavailable={historyUnavailable}
+            autoSaveError={autoSaveError}
             onToggleAutoSave={() => setAutoSaveEnabled(prev => !prev)}
             onZoomIn={handleZoomIn}
             onZoomOut={handleZoomOut}

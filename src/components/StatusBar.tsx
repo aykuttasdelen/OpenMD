@@ -1,30 +1,43 @@
-import React from 'react';
-import { AlignLeft, Clock, FileCode, Type, CheckCircle2, CircleDashed, ZoomIn, ZoomOut } from 'lucide-react';
+import React, { useState, useImperativeHandle, forwardRef } from 'react';
+import { AlignLeft, AlertTriangle, Clock, FileCode, Type, CheckCircle2, CircleDashed, ZoomIn, ZoomOut } from 'lucide-react';
 import { DocumentStats } from '../utils/markdownUtils';
 import { useTranslation } from '../i18n/LanguageContext';
 
+export interface StatusBarHandle {
+  setCursorPos: (line: number, col: number) => void;
+}
+
 interface StatusBarProps {
   stats: DocumentStats;
-  cursorPos: { line: number; col: number };
   fontSize?: number;
   autoSave?: boolean;
+  historyUnavailable?: boolean;
+  autoSaveError?: string | null;
   onToggleAutoSave?: () => void;
   onZoomIn?: () => void;
   onZoomOut?: () => void;
   onResetZoom?: () => void;
 }
 
-export const StatusBar: React.FC<StatusBarProps> = React.memo(({ 
-  stats, 
-  cursorPos,
+export const StatusBar = React.memo(forwardRef<StatusBarHandle, StatusBarProps>(({
+  stats,
   fontSize = 14,
   autoSave = false,
+  historyUnavailable = false,
+  autoSaveError = null,
   onToggleAutoSave,
   onZoomIn,
   onZoomOut,
   onResetZoom
-}) => {
+}, ref) => {
   const { t } = useTranslation();
+  const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
+
+  useImperativeHandle(ref, () => ({
+    setCursorPos: (line: number, col: number) => {
+      setCursorPos((prev) => (prev.line === line && prev.col === col ? prev : { line, col }));
+    }
+  }), []);
 
   return (
     <footer className="status-bar">
@@ -47,12 +60,36 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
       </div>
 
       <div className="status-bar-right">
+        {historyUnavailable && (
+          <div
+            className="status-bar-item"
+            role="status"
+            title={t('status.historyUnavailable')}
+            style={{ color: 'var(--warning-color)' }}
+          >
+            <AlertTriangle size={12} />
+            <span>{t('status.historyUnavailable')}</span>
+          </div>
+        )}
+
+        {autoSaveError && (
+          <div
+            className="status-bar-item"
+            role="status"
+            title={autoSaveError}
+            style={{ color: 'var(--danger-color)' }}
+          >
+            <AlertTriangle size={12} />
+            <span>{t('status.autoSaveError')}</span>
+          </div>
+        )}
+
         {onToggleAutoSave && (
-          <button 
+          <button
             className="status-bar-btn"
             onClick={onToggleAutoSave}
-            title={t('status.autoSaveToggle', { 
-              status: autoSave ? t('status.autoSaveOn') : t('status.autoSaveOff') 
+            title={t('status.autoSaveToggle', {
+              status: autoSave ? t('status.autoSaveOn') : t('status.autoSaveOff')
             })}
           >
             {autoSave ? (
@@ -72,9 +109,9 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
               <ZoomOut size={11} />
             </button>
           )}
-          <span 
-            onClick={onResetZoom} 
-            title={t('status.zoomReset')} 
+          <span
+            onClick={onResetZoom}
+            title={t('status.zoomReset')}
             style={{ cursor: onResetZoom ? 'pointer' : 'default', padding: '0 2px' }}
           >
             {fontSize}px
@@ -96,4 +133,6 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
       </div>
     </footer>
   );
-});
+}));
+
+StatusBar.displayName = 'StatusBar';

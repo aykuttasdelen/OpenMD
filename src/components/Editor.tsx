@@ -20,6 +20,7 @@ export interface EditorHandle {
   scrollToLine: (lineNumber: number) => void;
   openFind: () => void;
   focus: () => void;
+  dropTabState: (docId: string) => void;
 }
 
 interface EditorProps {
@@ -147,6 +148,13 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
 
     focus: () => {
       viewRef.current?.focus();
+    },
+
+    dropTabState: (docId: string) => {
+      tabStatesRef.current.delete(docId);
+      if (currentDocIdRef.current === docId) {
+        currentDocIdRef.current = '';
+      }
     }
   }));
 

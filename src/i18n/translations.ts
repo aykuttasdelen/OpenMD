@@ -119,6 +119,8 @@ export const translations: Record<Language, Translations> = {
     'status.zoomIn': 'Büyüt (Cmd++)',
     'status.zoomOut': 'Küçült (Cmd+-)',
     'status.zoomReset': 'Sıfırla (Cmd+0)',
+    'status.historyUnavailable': 'Geçmiş kullanılamıyor',
+    'status.autoSaveError': 'Oto-kayıt hatası',
 
     // CommandPalette
     'command.placeholder': 'Bir komut veya eylem yazın...',
@@ -282,7 +284,14 @@ export const translations: Record<Language, Translations> = {
     'history.restoreError': 'Sürüm geri yüklenemedi: {error}',
     'history.recoverError': 'Dosya kurtarılamadı: {error}',
     'history.deleteError': 'Geçmiş silinemedi: {error}',
-    'history.electronOnly': 'Sürüm geçmişi özelliği yalnızca masaüstü uygulamasında desteklenir.'
+    'history.electronOnly': 'Sürüm geçmişi özelliği yalnızca masaüstü uygulamasında desteklenir.',
+
+    // ErrorBoundary
+    'errorBoundary.title': 'Bir şeyler ters gitti',
+    'errorBoundary.desc': 'Uygulama beklenmeyen bir hatayla karşılaştı. Uygulamayı yeniden yükleyebilir veya hata detaylarını kopyalayabilirsiniz.',
+    'errorBoundary.reload': 'Yeniden Yükle',
+    'errorBoundary.copyDetails': 'Hata Detaylarını Kopyala',
+    'errorBoundary.copied': 'Kopyalandı'
   },
   en: {
     // App
@@ -398,6 +407,8 @@ export const translations: Record<Language, Translations> = {
     'status.zoomIn': 'Zoom In (Cmd++)',
     'status.zoomOut': 'Zoom Out (Cmd+-)',
     'status.zoomReset': 'Reset (Cmd+0)',
+    'status.historyUnavailable': 'History unavailable',
+    'status.autoSaveError': 'Auto-save error',
 
     // CommandPalette
     'command.placeholder': 'Type a command or action...',
@@ -561,7 +572,14 @@ export const translations: Record<Language, Translations> = {
     'history.restoreError': 'Failed to restore version: {error}',
     'history.recoverError': 'Failed to recover file: {error}',
     'history.deleteError': 'Failed to delete history: {error}',
-    'history.electronOnly': 'Version history is only supported in the desktop application.'
+    'history.electronOnly': 'Version history is only supported in the desktop application.',
+
+    // ErrorBoundary
+    'errorBoundary.title': 'Something went wrong',
+    'errorBoundary.desc': 'The application encountered an unexpected error. You can reload the app or copy the error details.',
+    'errorBoundary.reload': 'Reload',
+    'errorBoundary.copyDetails': 'Copy Error Details',
+    'errorBoundary.copied': 'Copied'
   }
 };
 
