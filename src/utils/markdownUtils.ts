@@ -374,6 +374,40 @@ export function getUnsavedTabs<T extends { isModified: boolean }>(tabs: T[]): T[
   return tabs.filter(t => t.isModified);
 }
 
+/**
+ * Merges pre-hydration in-memory tabs with restored persisted tabs so early user
+ * actions (e.g. Cmd+N or editing before SQLite hydration completes) never wipe
+ * persisted drafts.
+ */
+export function mergeHydratedTabs<
+  T extends { id: string; filePath?: string; isModified: boolean }
+>(restoredTabs: T[], currentTabs: T[]): T[] {
+  if (restoredTabs.length === 0) {
+    return [...currentTabs];
+  }
+
+  const merged = [...restoredTabs];
+  for (const tab of currentTabs) {
+    const isUntouchedWelcome = tab.id === 'tab-welcome' && !tab.isModified && !tab.filePath;
+    if (isUntouchedWelcome) {
+      continue;
+    }
+
+    const matchIndex = merged.findIndex(
+      (existing) =>
+        existing.id === tab.id ||
+        (Boolean(tab.filePath) && existing.filePath === tab.filePath)
+    );
+    if (matchIndex >= 0) {
+      merged[matchIndex] = tab;
+    } else {
+      merged.push(tab);
+    }
+  }
+
+  return merged;
+}
+
 
 export function escapeHtml(text: string): string {
   return text

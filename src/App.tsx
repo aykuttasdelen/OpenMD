@@ -34,7 +34,8 @@ import {
   isMarkdownFileName,
   getDefaultSaveFilePath,
   getUnsavedTabs,
-  getNextUntitledTitle
+  getNextUntitledTitle,
+  mergeHydratedTabs
 } from './utils/markdownUtils';
 import { 
   FilePlus, 
@@ -339,15 +340,26 @@ export const App: React.FC = () => {
 
     let cancelled = false;
 
-    const persistDraftsNow = (tabsToSave: Tab[]) => {
+    const persistDraftsNow = async (tabsToSave: Tab[]): Promise<boolean> => {
       if (!api.sessionSaveDrafts) {
         saveTabsToLocalStorage(tabsToSave);
-        return;
+        return false;
       }
-      api.sessionSaveDrafts(tabsToSave.map((tab, index) => tabToDraft(tab, index))).catch((err) => {
+      try {
+        await api.sessionSaveDrafts(tabsToSave.map((tab, index) => tabToDraft(tab, index)));
+        return true;
+      } catch (err) {
         console.warn('Failed to save session drafts to SQLite, falling back to localStorage:', err);
         saveTabsToLocalStorage(tabsToSave);
-      });
+        return false;
+      }
+    };
+
+    const pickActiveTabId = (nextTabs: Tab[]): string => {
+      const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
+      return savedActive && nextTabs.some(tab => tab.id === savedActive)
+        ? savedActive
+        : nextTabs[0].id;
     };
 
     const hydrate = async () => {
@@ -360,14 +372,19 @@ export const App: React.FC = () => {
             .sort((a, b) => a.sortOrder - b.sortOrder)
             .map(draftToTab);
           if (!dirtyBeforeHydrationRef.current) {
-            const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
-            const nextActiveId = savedActive && restoredTabs.some(tab => tab.id === savedActive)
-              ? savedActive
-              : restoredTabs[0].id;
             setTabs(restoredTabs);
-            setActiveTabId(nextActiveId);
+            setActiveTabId(pickActiveTabId(restoredTabs));
           } else {
-            persistDraftsNow(latestHandlersRef.current.tabs);
+            const merged = mergeHydratedTabs(restoredTabs, latestHandlersRef.current.tabs);
+            const saved = await persistDraftsNow(merged);
+            if (cancelled) return;
+            if (!saved) {
+              useLocalStorageDraftsRef.current = true;
+            }
+            setTabs(prev => mergeHydratedTabs(restoredTabs, prev));
+            setActiveTabId(prevActive =>
+              merged.some(tab => tab.id === prevActive) ? prevActive : merged[0].id
+            );
           }
           sessionHydratedRef.current = true;
           return;
@@ -388,39 +405,44 @@ export const App: React.FC = () => {
                   console.warn('Failed to persist migration flag:', err);
                 });
                 if (cancelled) return;
-                const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
-                const nextActiveId = savedActive && legacyTabs.some(tab => tab.id === savedActive)
-                  ? savedActive
-                  : legacyTabs[0].id;
                 setTabs(legacyTabs);
-                setActiveTabId(nextActiveId);
+                setActiveTabId(pickActiveTabId(legacyTabs));
               } catch (saveErr) {
                 console.warn('Failed to migrate localStorage tabs to SQLite, using localStorage fallback:', saveErr);
                 if (cancelled) return;
                 useLocalStorageDraftsRef.current = true;
-                const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
-                const nextActiveId = savedActive && legacyTabs.some(tab => tab.id === savedActive)
-                  ? savedActive
-                  : legacyTabs[0].id;
                 setTabs(legacyTabs);
-                setActiveTabId(nextActiveId);
+                setActiveTabId(pickActiveTabId(legacyTabs));
               }
             } else {
-              persistDraftsNow(latestHandlersRef.current.tabs);
-              api.sessionSetPref(PREF_MIGRATED_LOCAL_STORAGE, 'true').catch((err) => {
-                console.warn('Failed to persist migration flag:', err);
-              });
+              const merged = mergeHydratedTabs(legacyTabs, latestHandlersRef.current.tabs);
+              const saved = await persistDraftsNow(merged);
+              if (cancelled) return;
+              if (saved) {
+                await api.sessionSetPref(PREF_MIGRATED_LOCAL_STORAGE, 'true').catch((err) => {
+                  console.warn('Failed to persist migration flag:', err);
+                });
+                if (cancelled) return;
+              } else {
+                useLocalStorageDraftsRef.current = true;
+              }
+              setTabs(prev => mergeHydratedTabs(legacyTabs, prev));
+              setActiveTabId(prevActive =>
+                merged.some(tab => tab.id === prevActive) ? prevActive : merged[0].id
+              );
             }
           } else {
             api.sessionSetPref(PREF_MIGRATED_LOCAL_STORAGE, 'true').catch((err) => {
               console.warn('Failed to persist migration flag:', err);
             });
             if (dirtyBeforeHydrationRef.current) {
-              persistDraftsNow(latestHandlersRef.current.tabs);
+              await persistDraftsNow(latestHandlersRef.current.tabs);
+              if (cancelled) return;
             }
           }
         } else if (dirtyBeforeHydrationRef.current) {
-          persistDraftsNow(latestHandlersRef.current.tabs);
+          await persistDraftsNow(latestHandlersRef.current.tabs);
+          if (cancelled) return;
         }
 
         sessionHydratedRef.current = true;
@@ -428,16 +450,19 @@ export const App: React.FC = () => {
         console.warn('Failed to load session drafts from SQLite, falling back to localStorage:', err);
         if (cancelled) return;
         useLocalStorageDraftsRef.current = true;
+        const legacyTabs = parseStoredTabs(localStorage.getItem(STORAGE_KEYS.TABS));
         if (!dirtyBeforeHydrationRef.current) {
-          const legacyTabs = parseStoredTabs(localStorage.getItem(STORAGE_KEYS.TABS));
           if (legacyTabs) {
-            const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
-            const nextActiveId = savedActive && legacyTabs.some(tab => tab.id === savedActive)
-              ? savedActive
-              : legacyTabs[0].id;
             setTabs(legacyTabs);
-            setActiveTabId(nextActiveId);
+            setActiveTabId(pickActiveTabId(legacyTabs));
           }
+        } else if (legacyTabs) {
+          const merged = mergeHydratedTabs(legacyTabs, latestHandlersRef.current.tabs);
+          saveTabsToLocalStorage(merged);
+          setTabs(prev => mergeHydratedTabs(legacyTabs, prev));
+          setActiveTabId(prevActive =>
+            merged.some(tab => tab.id === prevActive) ? prevActive : merged[0].id
+          );
         } else {
           saveTabsToLocalStorage(latestHandlersRef.current.tabs);
         }

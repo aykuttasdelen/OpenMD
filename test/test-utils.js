@@ -18,7 +18,8 @@ import {
   sanitizeMarkdownUrl,
   getExternalLinkHref,
   getNextUntitledTitle,
-  hasMathSyntax
+  hasMathSyntax,
+  mergeHydratedTabs
 } from '../src/utils/markdownUtils.ts';
 import { renderMarkdownForExport } from '../src/utils/exportRenderer.ts';
 
@@ -1046,6 +1047,88 @@ for (const { name, regex } of ipcEffectPatterns) {
   assert(regex.test(appSource), `App.tsx ${name} effect must register once with [] deps`);
 }
 console.log('✓ Task 7 ErrorBoundary, StatusBar isolation, Editor dropTabState, and App.tsx hardening test passed');
+
+// Test 26: Pre-hydration tab merging & safe migration persistence (Task 7 Fix Round 1)
+const welcomeUntouched = {
+  id: 'tab-welcome',
+  title: 'Hoş Geldiniz.md',
+  content: '# Welcome',
+  savedContent: '# Welcome',
+  isModified: false
+};
+const restoredA = {
+  id: 'tab-a',
+  title: 'Alpha.md',
+  filePath: '/docs/Alpha.md',
+  content: 'old alpha',
+  savedContent: 'old alpha',
+  isModified: false
+};
+const restoredB = {
+  id: 'tab-b',
+  title: 'Beta.md',
+  content: 'draft beta',
+  savedContent: '',
+  isModified: true
+};
+
+// (a) Untouched default tab-welcome is dropped when restoredTabs is non-empty
+const mergedDropWelcome = mergeHydratedTabs([restoredA, restoredB], [welcomeUntouched]);
+assert.deepStrictEqual(
+  mergedDropWelcome.map(tab => tab.id),
+  ['tab-a', 'tab-b'],
+  'Untouched default tab-welcome must be dropped when restoredTabs is non-empty'
+);
+
+// (b) Pre-hydration Cmd+N draft is appended without wiping restoredTabs
+const newDraftC = {
+  id: 'tab-c',
+  title: 'İsimsiz.md',
+  content: '# İsimsiz\n\nhello',
+  savedContent: '',
+  isModified: true
+};
+const mergedAppendDraft = mergeHydratedTabs([restoredA, restoredB], [welcomeUntouched, newDraftC]);
+assert.deepStrictEqual(
+  mergedAppendDraft.map(tab => tab.id),
+  ['tab-a', 'tab-b', 'tab-c'],
+  'Pre-hydration Cmd+N draft must be appended while preserving restoredTabs'
+);
+
+// (c) Pre-hydration edit to a restored tab (matching by id or filePath) wins over stale restoredTabs
+const editedAById = { ...restoredA, content: 'new alpha by id', isModified: true };
+const mergedEditById = mergeHydratedTabs([restoredA, restoredB], [welcomeUntouched, editedAById]);
+assert.strictEqual(mergedEditById.length, 2);
+assert.strictEqual(mergedEditById[0].content, 'new alpha by id', 'Pre-hydration edit matching by id must win');
+assert.strictEqual(mergedEditById[1].id, 'tab-b');
+
+const editedAByPath = { ...restoredA, id: 'tab-a-new', content: 'new alpha by path', isModified: true };
+const mergedEditByPath = mergeHydratedTabs([restoredA, restoredB], [editedAByPath]);
+assert.strictEqual(mergedEditByPath.length, 2);
+assert.strictEqual(mergedEditByPath[0].content, 'new alpha by path', 'Pre-hydration edit matching by filePath must win');
+
+// (d) Empty restoredTabs preserves currentTabs as-is
+const mergedEmptyRestored = mergeHydratedTabs([], [welcomeUntouched, newDraftC]);
+assert.deepStrictEqual(
+  mergedEmptyRestored.map(tab => tab.id),
+  ['tab-welcome', 'tab-c'],
+  'Empty restoredTabs must keep currentTabs intact'
+);
+
+// Verify App.tsx uses mergeHydratedTabs across all 3 hydration paths and awaits migration save before setting flag
+assert(
+  (appSource.match(/mergeHydratedTabs\(/g) || []).length >= 3,
+  'App.tsx must use mergeHydratedTabs across SQLite hydration, migration, and catch fallback paths'
+);
+assert(
+  /const saved = await persistDraftsNow\(merged\);[\s\S]*if \(saved\) \{[\s\S]*sessionSetPref\(PREF_MIGRATED_LOCAL_STORAGE, 'true'\)/.test(appSource),
+  'App.tsx migration path must await persistDraftsNow(merged) and set migration pref only after save succeeds'
+);
+assert(
+  !/persistDraftsNow\(latestHandlersRef\.current\.tabs\);\s*api\.sessionSetPref/.test(appSource),
+  'App.tsx must not set migration pref without awaiting persistDraftsNow'
+);
+console.log('✓ Task 7 Fix Round 1 mergeHydratedTabs and migration safety test passed');
 
 console.log('\nAll automated tests passed successfully! 🎉');
 
