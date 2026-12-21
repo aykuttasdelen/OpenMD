@@ -19,7 +19,10 @@ import {
   getExternalLinkHref,
   getNextUntitledTitle,
   hasMathSyntax,
-  mergeHydratedTabs
+  mergeHydratedTabs,
+  slugifyHeading,
+  createSlugger,
+  parseRelativeMarkdownLink
 } from '../src/utils/markdownUtils.ts';
 import { renderMarkdownForExport } from '../src/utils/exportRenderer.ts';
 
@@ -937,7 +940,7 @@ console.log('✓ Offline fonts & lazy Mermaid/KaTeX source guards test passed');
 const exportedHtml = await renderMarkdownForExport(
   '# Title\n\n> [!NOTE]\n> Hello\n\nInline $E = mc^2$\n\n[Bad](javascript:alert(1))\n\n![x](openmd-asset://localhost/image?src=secret.png)\n\n![x](https://openmd-asset.localhost/image?src=secret.png)'
 );
-assert(exportedHtml.includes('<h1>Title</h1>'), 'Export renderer must render h1 heading');
+assert(exportedHtml.includes('<h1 id="title">Title</h1>'), 'Export renderer must render h1 heading with slug id');
 assert(exportedHtml.includes('callout-note'), 'Export renderer must render callout-note div');
 assert(exportedHtml.includes('class="katex"'), 'Export renderer must render KaTeX markup');
 assert(!exportedHtml.includes('<pre># Title'), 'Export renderer must not fall back to escaped <pre> markdown');
@@ -1504,6 +1507,85 @@ console.log('✓ Task 8 shortcut consistency and i18n cleanup test passed');
   assert(/React\.lazy\(\(\) => import\('\.\/components\/WorkspaceSearchModal'\)\)/.test(appSource), 'App.tsx must lazy-load WorkspaceSearchModal');
 
   console.log('✓ Task 5 fuzzySearch scoring & ranking test passed');
+}
+
+// Test 32: Task 6 Heading Slug IDs & Relative Markdown Link Navigation
+{
+  assert.strictEqual(slugifyHeading('Türkçe Başlık 1!'), 'türkçe-başlık-1');
+  assert.strictEqual(slugifyHeading('Hello   World'), 'hello-world');
+  assert.strictEqual(slugifyHeading('  API & SDK: v2.0  '), 'api-sdk-v20');
+
+  const slugger = createSlugger();
+  assert.strictEqual(slugger('Setup'), 'setup');
+  assert.strictEqual(slugger('Setup'), 'setup-1');
+  assert.strictEqual(slugger('Setup'), 'setup-2');
+  assert.strictEqual(slugger('Türkçe Başlık 1!'), 'türkçe-başlık-1');
+  assert.strictEqual(slugger('Türkçe Başlık 1!'), 'türkçe-başlık-1-1');
+
+  assert.deepStrictEqual(
+    parseRelativeMarkdownLink('./notes/guide.md#install', '/Users/a/docs/index.md'),
+    { targetPath: '/Users/a/docs/notes/guide.md', hash: 'install' }
+  );
+  assert.deepStrictEqual(
+    parseRelativeMarkdownLink('../README.MD', '/Users/a/docs/sub/page.md'),
+    { targetPath: '/Users/a/docs/README.MD', hash: null }
+  );
+  assert.deepStrictEqual(
+    parseRelativeMarkdownLink('sub/my%20note.mdx#t%C3%BCrk%C3%A7e', '/Users/a/docs/index.md'),
+    { targetPath: '/Users/a/docs/sub/my note.mdx', hash: 'türkçe' }
+  );
+  assert.deepStrictEqual(
+    parseRelativeMarkdownLink('./sub/%2e%2e/guide.markdown#section', '/Users/a/docs/index.md'),
+    { targetPath: '/Users/a/docs/guide.markdown', hash: 'section' }
+  );
+
+  const rejectedLinks = [
+    'javascript:alert(1)',
+    'vbscript:msgbox(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'file:///etc/passwd',
+    'openmd-asset://localhost/image?src=a.png',
+    'http://example.com/a.md',
+    'https://example.com/a.md',
+    'mailto:test@example.com',
+    './secret.txt',
+    './bad\u0000.md',
+    './bad%00.md',
+    './a%2Fb.md',
+    '#only-hash',
+    ''
+  ];
+  for (const href of rejectedLinks) {
+    assert.strictEqual(
+      parseRelativeMarkdownLink(href, '/Users/a/docs/index.md'),
+      null,
+      `parseRelativeMarkdownLink must reject ${JSON.stringify(href)}`
+    );
+  }
+  assert.strictEqual(
+    parseRelativeMarkdownLink('./notes/guide.md', undefined),
+    null,
+    'parseRelativeMarkdownLink must return null when activeFilePath is undefined'
+  );
+
+  const duplicateHeadingsHtml = await renderMarkdownForExport('# Intro\n\n# Intro\n');
+  assert(
+    duplicateHeadingsHtml.includes('<h1 id="intro">Intro</h1>'),
+    `Expected first heading to have id="intro", got: ${duplicateHeadingsHtml}`
+  );
+  assert(
+    duplicateHeadingsHtml.includes('<h1 id="intro-1">Intro</h1>'),
+    `Expected second heading to have id="intro-1", got: ${duplicateHeadingsHtml}`
+  );
+
+  assert(translations.tr['preview.linkTargetNotFound']?.length > 0, 'TR preview.linkTargetNotFound must exist');
+  assert(translations.en['preview.linkTargetNotFound']?.length > 0, 'EN preview.linkTargetNotFound must exist');
+  assert(/sluggerRef\.current\s*=\s*createSlugger\(\)/.test(previewSource), 'Preview.tsx must reset sluggerRef before render');
+  assert(/onNavigateRelativeLink/.test(previewSource), 'Preview.tsx must accept and call onNavigateRelativeLink');
+  assert(/onNavigateRelativeLink=\{handleNavigateRelativeLink\}/.test(appSource), 'App.tsx must pass handleNavigateRelativeLink to Preview');
+  assert(/pushToast\('warning',\s*t\('preview\.linkTargetNotFound'/.test(appSource), 'App.tsx must report missing relative link targets via warning toast');
+
+  console.log('✓ Task 6 heading slug IDs & relative Markdown link navigation test passed');
 }
 
 console.log('\nAll automated tests passed successfully! 🎉');

@@ -410,6 +410,165 @@ export function mergeHydratedTabs<
   return merged;
 }
 
+const SLUG_DISALLOWED_RE = /[^\p{L}\p{N}\p{M}\s_-]+/gu;
+const WHITESPACE_RUN_RE = /\s+/g;
+const URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
+const MARKDOWN_LINK_EXT_RE = /\.(?:md|mdx|markdown)$/i;
+const WIN_DRIVE_PREFIX_RE = /^([A-Za-z]:)([\\/])/;
+
+/**
+ * Generates a Unicode-aware GitHub-style heading slug.
+ */
+export function slugifyHeading(text: string): string {
+  if (!text) return '';
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(SLUG_DISALLOWED_RE, '')
+    .replace(WHITESPACE_RUN_RE, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/**
+ * Creates a stateful per-document/per-render heading slugger that deduplicates
+ * repeated headings with -1, -2, ... suffixes.
+ */
+export function createSlugger(): (text: string) => string {
+  const used = new Map<string, number>();
+
+  return (text: string): string => {
+    const base = slugifyHeading(text) || 'section';
+
+    if (!used.has(base)) {
+      used.set(base, 1);
+      return base;
+    }
+
+    let counter = used.get(base) ?? 1;
+    let candidate = `${base}-${counter}`;
+    while (used.has(candidate)) {
+      counter++;
+      candidate = `${base}-${counter}`;
+    }
+    used.set(base, counter + 1);
+    used.set(candidate, 1);
+    return candidate;
+  };
+}
+
+/**
+ * Resolves a relative Markdown link href against activeFilePath's directory.
+ * Rejects URI schemes, absolute paths, control characters, hash-only links,
+ * and non-Markdown extensions (.md, .mdx, .markdown allowed case-insensitively).
+ */
+export function parseRelativeMarkdownLink(
+  href: string,
+  activeFilePath?: string
+): { targetPath: string; hash: string | null } | null {
+  if (typeof href !== 'string' || typeof activeFilePath !== 'string') return null;
+  if (!href || !activeFilePath) return null;
+  if (ASCII_CONTROL_RE.test(href)) return null;
+
+  const trimmed = href.trim();
+  if (!trimmed || trimmed.startsWith('#')) return null;
+
+  const hasDirSep = activeFilePath.includes('/') || activeFilePath.includes('\\');
+  if (!hasDirSep) return null;
+
+  const hashIdx = trimmed.indexOf('#');
+  const beforeHash = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+  const rawHash = hashIdx >= 0 ? trimmed.slice(hashIdx + 1) : '';
+
+  const queryIdx = beforeHash.indexOf('?');
+  const pathPart = queryIdx >= 0 ? beforeHash.slice(0, queryIdx) : beforeHash;
+  if (!pathPart || pathPart.endsWith('/') || pathPart.endsWith('\\')) return null;
+
+  const compactForScheme = pathPart.replace(CONTROL_AND_SPACE_RE, '');
+  if (
+    compactForScheme.startsWith('//') ||
+    pathPart.startsWith('/') ||
+    pathPart.startsWith('\\') ||
+    URI_SCHEME_RE.test(compactForScheme)
+  ) {
+    return null;
+  }
+
+  let hash: string | null = null;
+  if (rawHash.length > 0) {
+    try {
+      const decodedHash = decodeURIComponent(rawHash);
+      if (ASCII_CONTROL_RE.test(decodedHash)) return null;
+      hash = decodedHash || null;
+    } catch {
+      hash = rawHash;
+    }
+  }
+
+  const rawSegments = pathPart.split(/[/\\]/);
+  const decodedSegments: string[] = [];
+  for (const rawSeg of rawSegments) {
+    if (!rawSeg) continue;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(rawSeg);
+    } catch {
+      return null;
+    }
+    if (ASCII_CONTROL_RE.test(decoded)) return null;
+    if (decoded.includes('/') || decoded.includes('\\')) return null;
+    decodedSegments.push(decoded);
+  }
+  if (decodedSegments.length === 0) return null;
+
+  const baseDir = getDirname(activeFilePath);
+  const winDriveMatch = activeFilePath.match(WIN_DRIVE_PREFIX_RE);
+
+  let prefix = '';
+  let sep = '/';
+  let stack: string[];
+
+  if (winDriveMatch) {
+    prefix = winDriveMatch[1];
+    sep = winDriveMatch[2];
+    const afterDrive = baseDir.slice(prefix.length).replace(/^[\\/]+/, '');
+    stack = afterDrive ? afterDrive.split(/[/\\]/).filter(Boolean) : [];
+  } else if (activeFilePath.startsWith('/')) {
+    prefix = '';
+    sep = '/';
+    stack = baseDir.split('/').filter(Boolean);
+  } else {
+    stack = baseDir.split(/[/\\]/).filter(Boolean);
+  }
+
+  for (const seg of decodedSegments) {
+    if (seg === '.') {
+      continue;
+    }
+    if (seg === '..') {
+      if (stack.length > 0) {
+        stack.pop();
+      }
+      continue;
+    }
+    stack.push(seg);
+  }
+
+  if (stack.length === 0) return null;
+  const lastSeg = stack[stack.length - 1];
+  if (!MARKDOWN_LINK_EXT_RE.test(lastSeg)) return null;
+
+  let targetPath: string;
+  if (winDriveMatch) {
+    targetPath = `${prefix}${sep}${stack.join(sep)}`;
+  } else if (activeFilePath.startsWith('/')) {
+    targetPath = `/${stack.join('/')}`;
+  } else {
+    targetPath = stack.join('/');
+  }
+
+  return ASCII_CONTROL_RE.test(targetPath) ? null : { targetPath, hash };
+}
+
 
 export function escapeHtml(text: string): string {
   return text

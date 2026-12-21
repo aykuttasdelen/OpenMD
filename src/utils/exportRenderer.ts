@@ -7,6 +7,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import rehypeHighlight from 'rehype-highlight';
 import {
+  createSlugger,
   escapeHtml,
   getExternalLinkHref,
   isRawOpenmdAssetUrl,
@@ -133,8 +134,23 @@ export async function renderMarkdownForExport(
   const mermaidBlocks: string[] = [];
   const localImages: string[] = [];
   const shouldInlineImages = Boolean(inlineLocalImages && readImageBase64);
+  const slugger = createSlugger();
+
+  const makeHeading =
+    (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6') =>
+    ({ node: _node, children, id, ...props }: any) => {
+      const computedId = id || slugger(extractCodeText(children)) || undefined;
+      return React.createElement(Tag, { ...props, id: computedId }, children);
+    };
 
   const components: Components = {
+    h1: makeHeading('h1'),
+    h2: makeHeading('h2'),
+    h3: makeHeading('h3'),
+    h4: makeHeading('h4'),
+    h5: makeHeading('h5'),
+    h6: makeHeading('h6'),
+
     a({ node: _node, href, children, ...props }) {
       const safeHref = typeof href === 'string' ? sanitizeMarkdownUrl(href) : '';
       if (!safeHref) {

@@ -85,6 +85,7 @@ export const translations: Record<Language, Translations> = {
     'preview.calloutImportant': 'Önemli',
     'preview.calloutWarning': 'Uyarı',
     'preview.calloutCaution': 'Dikkat',
+    'preview.linkTargetNotFound': 'Bağlantı hedefi bulunamadı veya okunamadı: "{path}"',
 
     // Editor
     'editor.imageAlt': 'Görsel',
@@ -428,6 +429,7 @@ export const translations: Record<Language, Translations> = {
     'preview.calloutImportant': 'Important',
     'preview.calloutWarning': 'Warning',
     'preview.calloutCaution': 'Caution',
+    'preview.linkTargetNotFound': 'Link target could not be found or read: "{path}"',
 
     // Editor
     'editor.imageAlt': 'Image',

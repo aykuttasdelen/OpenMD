@@ -4,9 +4,11 @@ import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import { Copy, Check, Info, Lightbulb, AlertTriangle, ShieldAlert, AlertCircle } from 'lucide-react';
 import {
+  createSlugger,
   getDirname,
   getExternalLinkHref,
   hasMathSyntax,
+  parseRelativeMarkdownLink,
   resolvePreviewImageSrc,
   sanitizeMarkdownUrl
 } from '../utils/markdownUtils';
@@ -21,6 +23,7 @@ interface PreviewProps {
   rootPath?: string;
   baseDir?: string;
   onToggleTask?: (taskIndex: number, checked: boolean) => void;
+  onNavigateRelativeLink?: (targetPath: string, hash: string | null) => void;
 }
 
 const MAX_MERMAID_CACHE = 50;
@@ -293,11 +296,13 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
   activeFilePath,
   rootPath,
   baseDir,
-  onToggleTask 
+  onToggleTask,
+  onNavigateRelativeLink
 }) => {
   const { t } = useTranslation();
   const isDark = theme === 'dark' || (theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   const [lightboxImg, setLightboxImg] = useState<{ src: string; alt: string } | null>(null);
+  const sluggerRef = useRef(createSlugger());
   const deferredContent = useDeferredValue(content);
   const mathNeeded = useMemo(() => hasMathSyntax(deferredContent), [deferredContent]);
   const [mathPlugins, setMathPlugins] = useState<MathPlugins | null>(() => loadedMathPlugins);
@@ -335,8 +340,26 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
     const effectiveBaseDir = activeDir || baseDir || rootPath;
     const searchDirs = [activeDir, baseDir, rootPath].filter(Boolean).join('\n') || undefined;
 
+    const makeHeading =
+      (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6') =>
+      ({ node: _node, children, id, ...props }: any) => {
+        const computedId = id || sluggerRef.current(extractCodeText(children)) || undefined;
+        return (
+          <Tag id={computedId} {...props}>
+            {children}
+          </Tag>
+        );
+      };
+
     return {
-      // Safe link handling: internal #hash scroll, external opener, block unsafe/relative navigation
+      h1: makeHeading('h1'),
+      h2: makeHeading('h2'),
+      h3: makeHeading('h3'),
+      h4: makeHeading('h4'),
+      h5: makeHeading('h5'),
+      h6: makeHeading('h6'),
+
+      // Safe link handling: internal #hash scroll, external opener, relative markdown links, block unsafe navigation
       a({ node: _node, href, children, ...props }: any) {
         if (typeof href === 'string' && href.startsWith('#')) {
           return (
@@ -358,8 +381,11 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
                 } catch {
                   targetId = rawId;
                 }
-                const target = Array.from(container.querySelectorAll<HTMLElement>('[id]'))
-                  .find((el) => el.id === targetId);
+                const targetLower = targetId.toLowerCase();
+                const elements = Array.from(container.querySelectorAll<HTMLElement>('[id]'));
+                const target =
+                  elements.find((el) => el.id === targetId) ||
+                  elements.find((el) => el.id === targetLower);
                 if (target) {
                   target.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }
@@ -387,6 +413,25 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
                 } else {
                   window.open(safeHref, '_blank', 'noopener,noreferrer');
                 }
+              }}
+            >
+              {children}
+            </a>
+          );
+        }
+
+        const relativeLink =
+          typeof href === 'string' && onNavigateRelativeLink
+            ? parseRelativeMarkdownLink(href, activeFilePath)
+            : null;
+        if (relativeLink) {
+          return (
+            <a
+              {...props}
+              href={href}
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigateRelativeLink?.(relativeLink.targetPath, relativeLink.hash);
               }}
             >
               {children}
@@ -564,7 +609,9 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
         );
       }
     };
-  }, [isDark, activeFilePath, baseDir, rootPath, onToggleTask, t]);
+  }, [isDark, activeFilePath, baseDir, rootPath, onToggleTask, onNavigateRelativeLink, t]);
+
+  sluggerRef.current = createSlugger();
 
   return (
     <div className="preview-scroll-container" ref={scrollRef}>

@@ -44,7 +44,9 @@ import {
   getDefaultSaveFilePath,
   getUnsavedTabs,
   getNextUntitledTitle,
-  mergeHydratedTabs
+  mergeHydratedTabs,
+  createSlugger,
+  slugifyHeading
 } from './utils/markdownUtils';
 import { 
   FilePlus, 
@@ -1559,6 +1561,63 @@ export const App: React.FC = () => {
     setTimeout(() => editorRef.current?.scrollToLine(lineNumber), 80);
   }, [handleOpenWorkspaceFile]);
 
+  const handleNavigateRelativeLink = useCallback(async (targetPath: string, hash: string | null) => {
+    const existing = latestHandlersRef.current.tabs.find(t => t.filePath === targetPath);
+    let targetContent: string | undefined;
+
+    if (existing) {
+      setActiveTabId(existing.id);
+      targetContent = existing.content;
+      setTimeout(() => editorRef.current?.focus(), 60);
+    } else {
+      const api = getOpenMDAPI();
+      if (!api) {
+        pushToast('warning', t('preview.linkTargetNotFound', { path: getBasename(targetPath) }));
+        return;
+      }
+      try {
+        const content = await api.readFile(targetPath);
+        openFileInTab(targetPath, getBasename(targetPath), content);
+        targetContent = content;
+        void api.recentsAdd?.('file', targetPath).catch((err) => {
+          console.warn('Failed to record recent file:', err);
+        });
+      } catch {
+        pushToast('warning', t('preview.linkTargetNotFound', { path: getBasename(targetPath) }));
+        return;
+      }
+    }
+
+    if (hash && targetContent !== undefined) {
+      const slugger = createSlugger();
+      const outlineWithSlugs = extractOutline(targetContent).map((item) => ({
+        ...item,
+        slug: slugger(item.text),
+      }));
+      const normalizedHash = hash.toLowerCase();
+      const normalizedSlug = slugifyHeading(hash);
+      const targetHeading =
+        outlineWithSlugs.find((item) => item.slug === hash) ||
+        outlineWithSlugs.find((item) => item.slug === normalizedHash) ||
+        outlineWithSlugs.find((item) => item.slug === normalizedSlug);
+
+      setTimeout(() => {
+        if (targetHeading) {
+          editorRef.current?.scrollToLine(targetHeading.line);
+        }
+        const container = previewScrollRef.current;
+        if (container) {
+          const targetSlug = targetHeading?.slug ?? hash;
+          const targetEl = Array.from(container.querySelectorAll<HTMLElement>('[id]'))
+            .find((el) => el.id === targetSlug || el.id === hash || el.id === normalizedHash);
+          if (targetEl) {
+            targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        }
+      }, 80);
+    }
+  }, [openFileInTab, pushToast, t]);
+
   // Font size zoom controls
   const handleZoomIn = () => setFontSize(prev => Math.min(28, prev + 1));
   const handleZoomOut = () => setFontSize(prev => Math.max(11, prev - 1));
@@ -2550,6 +2609,7 @@ export const App: React.FC = () => {
                   rootPath={rootFolderPath}
                   baseDir={baseDir}
                   onToggleTask={handleToggleTask}
+                  onNavigateRelativeLink={handleNavigateRelativeLink}
                 />
               </div>
             )}
