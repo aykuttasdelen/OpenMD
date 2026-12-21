@@ -3,6 +3,7 @@ use crate::commands::history_ops::{
 };
 use crate::history_store::HistoryStore;
 use crate::models::FileItem;
+use crate::watcher::WatcherState;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -273,10 +274,12 @@ pub(crate) async fn write_file_inner(
 pub async fn write_file(
     app: tauri::AppHandle,
     history: tauri::State<'_, HistoryState>,
+    watcher: tauri::State<'_, WatcherState>,
     file_path: String,
     content: String,
     save_source: Option<String>,
 ) -> Result<bool, String> {
+    watcher.0.mark_self_write(Path::new(&file_path));
     let written = write_file_inner(history.0.clone(), file_path.clone(), content, save_source).await?;
     let path = Path::new(&file_path);
     crate::commands::image_ops::register_asset_file_parent(path);
@@ -303,8 +306,16 @@ pub async fn scan_directory(
     Ok(items)
 }
 
-#[tauri::command]
-pub async fn create_file(dir_path: String, file_name: String) -> Result<String, String> {
+#[cfg(test)]
+pub(crate) async fn create_file_inner(dir_path: String, file_name: String) -> Result<String, String> {
+    create_file_with_watcher(None, dir_path, file_name).await
+}
+
+async fn create_file_with_watcher(
+    watcher: Option<&crate::watcher::WorkspaceWatcher>,
+    dir_path: String,
+    file_name: String,
+) -> Result<String, String> {
     validate_single_component(&file_name)?;
 
     let lower = file_name.to_lowercase();
@@ -319,6 +330,9 @@ pub async fn create_file(dir_path: String, file_name: String) -> Result<String, 
     };
 
     let target_path = Path::new(&dir_path).join(&final_name);
+    if let Some(w) = watcher {
+        w.mark_self_write(&target_path);
+    }
 
     let stem = target_path
         .file_stem()
@@ -347,6 +361,15 @@ pub async fn create_file(dir_path: String, file_name: String) -> Result<String, 
         .map_err(|e| format!("Dosya yazılamadı: {}", e))?;
 
     Ok(target_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub async fn create_file(
+    watcher: tauri::State<'_, WatcherState>,
+    dir_path: String,
+    file_name: String,
+) -> Result<String, String> {
+    create_file_with_watcher(Some(watcher.0.as_ref()), dir_path, file_name).await
 }
 
 #[tauri::command]
@@ -391,14 +414,21 @@ pub(crate) async fn rename_file_inner(
 #[tauri::command]
 pub async fn rename_file(
     history: tauri::State<'_, HistoryState>,
+    watcher: tauri::State<'_, WatcherState>,
     old_path: String,
     new_path: String,
 ) -> Result<bool, String> {
+    watcher.0.mark_self_write(Path::new(&old_path));
+    watcher.0.mark_self_write(Path::new(&new_path));
     rename_file_inner(history.0.clone(), old_path, new_path).await
 }
 
 #[tauri::command]
-pub async fn delete_file(file_path: String) -> Result<bool, String> {
+pub async fn delete_file(
+    watcher: tauri::State<'_, WatcherState>,
+    file_path: String,
+) -> Result<bool, String> {
+    watcher.0.mark_self_write(Path::new(&file_path));
     let path_clone = file_path.clone();
     tokio::task::spawn_blocking(move || trash::delete(Path::new(&path_clone)))
         .await

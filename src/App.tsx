@@ -12,6 +12,7 @@ import { OCRModal } from './components/OCRModal';
 import { SettingsModal } from './components/SettingsModal';
 import { UnsavedChangesModal } from './components/UnsavedChangesModal';
 import { HistoryModal } from './components/HistoryModal';
+import { ExternalChangeBanner, ExternalConflictState } from './components/ExternalChangeBanner';
 import { ToastContainer } from './components/ToastContainer';
 import { ConfirmModal } from './components/ConfirmModal';
 import { useToast } from './hooks/useToast';
@@ -21,6 +22,8 @@ import {
   FileItem,
   ViewMode,
   ThemeMode,
+  DiffResult,
+  ExternalChangeEvent,
   HistorySettings,
   HistoryStats,
   RecoverFileResult,
@@ -85,6 +88,11 @@ function isPathInsideDir(filePath: string, dirPath: string): boolean {
     return filePath.startsWith(dirPath);
   }
   return filePath.startsWith(`${dirPath}/`) || filePath.startsWith(`${dirPath}\\`);
+}
+
+function normalizeComparePath(filePath: string): string {
+  const trimmed = filePath.replace(/[/\\]+$/, '');
+  return trimmed || (filePath.startsWith('/') ? '/' : filePath);
 }
 
 const STORAGE_KEYS = {
@@ -257,6 +265,13 @@ export const App: React.FC = () => {
   // Diagnostics & status warnings
   const [historyUnavailable, setHistoryUnavailable] = useState(false);
   const [autoSaveError, setAutoSaveError] = useState<string | null>(null);
+
+  // External file-watcher conflict state (keyed by tabId)
+  const [externalConflicts, setExternalConflicts] = useState<Record<string, ExternalConflictState>>({});
+  const [externalDiffOpen, setExternalDiffOpen] = useState(false);
+  const [externalDiffResult, setExternalDiffResult] = useState<DiffResult | null>(null);
+  const [externalDiffLoading, setExternalDiffLoading] = useState(false);
+  const [externalBannerBusy, setExternalBannerBusy] = useState(false);
 
   // Editor & status bar refs (cursorPos is isolated inside StatusBar)
   const editorRef = useRef<EditorHandle>(null);
@@ -671,6 +686,21 @@ export const App: React.FC = () => {
     }));
   }, [activeTabId]);
 
+  const clearExternalConflict = useCallback((tabId: string) => {
+    setExternalConflicts(prev => {
+      if (!(tabId in prev)) return prev;
+      const next = { ...prev };
+      delete next[tabId];
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    setExternalDiffOpen(false);
+    setExternalDiffResult(null);
+    setExternalDiffLoading(false);
+  }, [activeTabId]);
+
   const handleRefreshTree = useCallback(async () => {
     if (rootFolderPath && window.electronAPI) {
       const tree = await window.electronAPI.readDirectory(rootFolderPath, filterMdOnly);
@@ -719,6 +749,7 @@ export const App: React.FC = () => {
             }
             return t;
           }));
+          clearExternalConflict(targetTabId);
 
           if (rootFolderPath) {
             handleRefreshTree();
@@ -828,9 +859,11 @@ export const App: React.FC = () => {
           }
         : t
     )));
+    const matching = latestHandlersRef.current.tabs.filter(t => t.filePath === filePath);
+    matching.forEach(t => clearExternalConflict(t.id));
     setTimeout(() => editorRef.current?.focus(), 60);
     void refreshHistoryStats();
-  }, [refreshHistoryStats]);
+  }, [refreshHistoryStats, clearExternalConflict]);
 
   const handleHistoryOpenCopy = useCallback((title: string, content: string) => {
     const newTab: Tab = {
@@ -1138,6 +1171,11 @@ export const App: React.FC = () => {
           }
           return t;
         }));
+        clearExternalConflict(activeTab.id);
+        if (activeTab.id === activeTabId) {
+          setExternalDiffOpen(false);
+          setExternalDiffResult(null);
+        }
 
         if (rootFolderPath) {
           handleRefreshTree();
@@ -1180,6 +1218,7 @@ export const App: React.FC = () => {
     if (!latestTabs.some(t => t.id === id)) return;
 
     editorRef.current?.dropTabState(id);
+    clearExternalConflict(id);
 
     if (latestTabs.length <= 1) {
       const newId = createTabId();
@@ -1238,6 +1277,7 @@ export const App: React.FC = () => {
             savedContent: tab.content,
             isModified: false
           } : t));
+          clearExternalConflict(tab.id);
         } catch (err: any) {
           pushToast('error', t('app.fileSaveError', { error: err.message }));
           return;
@@ -1440,6 +1480,134 @@ export const App: React.FC = () => {
     statusBarRef.current?.setCursorPos(line, col);
   }, []);
 
+  const handleReloadFromDisk = useCallback(async () => {
+    const api = getOpenMDAPI();
+    if (!api || !activeTab?.filePath) return;
+
+    const targetTabId = activeTab.id;
+    const targetPath = activeTab.filePath;
+    const targetTitle = activeTab.title;
+    const currentContent = activeTab.content;
+    const wasModified = activeTab.isModified;
+
+    setExternalBannerBusy(true);
+    try {
+      const diskContent = await api.readFile(targetPath);
+      if (wasModified && api.historyRecordPreRestore) {
+        await api.historyRecordPreRestore(targetPath, currentContent).catch((err) => {
+          console.warn('Failed to save pre-restore snapshot before external reload:', err);
+        });
+      }
+
+      setTabs(prev => prev.map(tab => (
+        tab.id === targetTabId
+          ? {
+              ...tab,
+              content: diskContent,
+              savedContent: diskContent,
+              isModified: false,
+            }
+          : tab
+      )));
+      clearExternalConflict(targetTabId);
+      setExternalDiffOpen(false);
+      setExternalDiffResult(null);
+      pushToast('info', t('watcher.reloadedToast', { fileName: targetTitle }));
+      void refreshHistoryStats();
+    } catch (err: any) {
+      pushToast('error', t('watcher.reloadError', { error: err?.message || String(err) }));
+    } finally {
+      setExternalBannerBusy(false);
+    }
+  }, [activeTab, clearExternalConflict, pushToast, refreshHistoryStats, t]);
+
+  const handleKeepMine = useCallback(() => {
+    if (!activeTab) return;
+    clearExternalConflict(activeTab.id);
+    setExternalDiffOpen(false);
+    setExternalDiffResult(null);
+  }, [activeTab, clearExternalConflict]);
+
+  const handleToggleExternalDiff = useCallback(async () => {
+    if (externalDiffOpen) {
+      setExternalDiffOpen(false);
+      return;
+    }
+    const api = getOpenMDAPI();
+    if (!api?.diffStrings || !activeTab?.filePath) return;
+
+    setExternalDiffOpen(true);
+    setExternalDiffLoading(true);
+    setExternalDiffResult(null);
+    try {
+      const diskContent = await api.readFile(activeTab.filePath);
+      const diff = await api.diffStrings(diskContent, activeTab.content);
+      setExternalDiffResult(diff);
+    } catch (err: any) {
+      setExternalDiffOpen(false);
+      pushToast('error', t('watcher.diffError', { error: err?.message || String(err) }));
+    } finally {
+      setExternalDiffLoading(false);
+    }
+  }, [externalDiffOpen, activeTab, pushToast, t]);
+
+  const handleExternalChange = useCallback(async (event: ExternalChangeEvent) => {
+    const api = getOpenMDAPI();
+    if (!api) return;
+
+    if (event.treeDirty && latestHandlersRef.current.rootFolderPath) {
+      latestHandlersRef.current.handleRefreshTree().catch((err) => {
+        console.warn('Failed to refresh file tree after external change:', err);
+      });
+    }
+
+    const changedSet = new Set(event.changedPaths.map(normalizeComparePath));
+    const removedSet = new Set(event.removedPaths.map(normalizeComparePath));
+    const currentTabs = latestHandlersRef.current.tabs;
+
+    for (const tab of currentTabs) {
+      if (!tab.filePath) continue;
+      const normPath = normalizeComparePath(tab.filePath);
+
+      if (changedSet.has(normPath)) {
+        if (!tab.isModified) {
+          try {
+            const diskContent = await api.readFile(tab.filePath);
+            const latestTab = latestHandlersRef.current.tabs.find(t => t.id === tab.id);
+            if (!latestTab) continue;
+            if (latestTab.isModified) {
+              setExternalConflicts(prev => ({ ...prev, [tab.id]: 'modified' }));
+              continue;
+            }
+            setTabs(prev => prev.map(t => {
+              if (t.id !== tab.id || t.isModified) return t;
+              if (t.content === diskContent && t.savedContent === diskContent) {
+                return t;
+              }
+              return {
+                ...t,
+                content: diskContent,
+                savedContent: diskContent,
+                isModified: false,
+              };
+            }));
+            clearExternalConflict(tab.id);
+          } catch (err) {
+            console.warn('Failed to silently live-reload clean tab:', tab.filePath, err);
+          }
+        } else {
+          setExternalConflicts(prev => ({ ...prev, [tab.id]: 'modified' }));
+          if (tab.id === latestHandlersRef.current.activeTabId) {
+            setExternalDiffOpen(false);
+            setExternalDiffResult(null);
+          }
+        }
+      } else if (removedSet.has(normPath)) {
+        setExternalConflicts(prev => ({ ...prev, [tab.id]: 'removed' }));
+      }
+    }
+  }, [clearExternalConflict]);
+
   // Keep latest handlers and state in a ref so native IPC listeners register only once
   const latestHandlersRef = useRef({
     handleNewFile,
@@ -1454,8 +1622,11 @@ export const App: React.FC = () => {
     openExternalPaths,
     handleOpenRecentFile,
     handleOpenRecentWorkspace,
+    handleRefreshTree,
+    handleExternalChange,
     tabs,
     activeTabId,
+    rootFolderPath,
     filterMdOnly
   });
   latestHandlersRef.current = {
@@ -1471,10 +1642,39 @@ export const App: React.FC = () => {
     openExternalPaths,
     handleOpenRecentFile,
     handleOpenRecentWorkspace,
+    handleRefreshTree,
+    handleExternalChange,
     tabs,
     activeTabId,
+    rootFolderPath,
     filterMdOnly
   };
+
+  // Sync file watcher targets whenever workspace root or open file paths change
+  const openFilePathsKey = useMemo(() => {
+    const unique = Array.from(
+      new Set(tabs.map(t => t.filePath).filter((p): p is string => Boolean(p)))
+    );
+    return unique.join('\0');
+  }, [tabs]);
+
+  useEffect(() => {
+    const api = getOpenMDAPI();
+    if (!api?.watcherSetTargets) return;
+    const paths = openFilePathsKey ? openFilePathsKey.split('\0') : [];
+    api.watcherSetTargets(rootFolderPath ?? null, paths).catch((err) => {
+      console.warn('Failed to update file watcher targets:', err);
+    });
+  }, [rootFolderPath, openFilePathsKey]);
+
+  // Subscribe to external filesystem changes from Rust WorkspaceWatcher
+  useEffect(() => {
+    const api = getOpenMDAPI();
+    if (!api?.onExternalChange) return;
+    return api.onExternalChange((event) => {
+      void latestHandlersRef.current.handleExternalChange(event);
+    });
+  }, []);
 
   // App Close Interception (Task 2)
   useEffect(() => {
@@ -2111,6 +2311,24 @@ export const App: React.FC = () => {
             onCloseTab={handleCloseTab}
             onNewTab={handleNewFile}
           />
+
+          {/* External File Change / Conflict Banner */}
+          {activeTab && activeTab.filePath && externalConflicts[activeTab.id] && (
+            <ExternalChangeBanner
+              conflictState={externalConflicts[activeTab.id]}
+              fileName={activeTab.title}
+              filePath={activeTab.filePath}
+              diffResult={externalDiffResult}
+              diffLoading={externalDiffLoading}
+              diffOpen={externalDiffOpen}
+              busy={externalBannerBusy}
+              onReloadFromDisk={handleReloadFromDisk}
+              onKeepMine={handleKeepMine}
+              onToggleDiff={handleToggleExternalDiff}
+              onSaveAs={() => handleSaveFile(true)}
+              onCloseTab={() => handleCloseTab(activeTab.id)}
+            />
+          )}
 
           {/* Default Save Location Setup Prompt Banner (Task 3) */}
           {!defaultSavePath && !dismissedPrompt && (

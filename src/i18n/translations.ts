@@ -302,6 +302,24 @@ export const translations: Record<Language, Translations> = {
     'errorBoundary.copyDetails': 'Hata Detaylarını Kopyala',
     'errorBoundary.copied': 'Kopyalandı',
 
+    // File Watcher / External Changes
+    'watcher.modifiedMessage': '"{fileName}" disk üzerinde harici bir işlem tarafından değiştirildi.',
+    'watcher.removedMessage': '"{fileName}" diskten silindi veya taşındı.',
+    'watcher.reloadFromDisk': 'Diskten Yenile',
+    'watcher.keepMine': 'Bendekini Koru',
+    'watcher.viewDiff': 'Farkı Gör',
+    'watcher.hideDiff': 'Farkı Gizle',
+    'watcher.saveAs': 'Farklı Kaydet',
+    'watcher.closeTab': 'Sekmeyi Kapat',
+    'watcher.diffStats': '+{added} / -{removed}',
+    'watcher.diffUnchanged': 'Değişiklik yok',
+    'watcher.diffTruncated': 'Fark görünümü dosya büyük olduğu için kısaltıldı.',
+    'watcher.loadingDiff': 'Fark hesaplanıyor...',
+    'watcher.diffDirection': 'Diskteki sürüm → Editördeki sürüm',
+    'watcher.reloadedToast': '"{fileName}" diskten yenilendi.',
+    'watcher.reloadError': 'Dosya diskten yenilenemedi: {error}',
+    'watcher.diffError': 'Fark hesaplanamadı: {error}',
+
     // Common & Toast
     'common.confirm': 'Onayla',
     'common.cancel': 'İptal',
@@ -604,6 +622,24 @@ export const translations: Record<Language, Translations> = {
     'errorBoundary.reload': 'Reload',
     'errorBoundary.copyDetails': 'Copy Error Details',
     'errorBoundary.copied': 'Copied',
+
+    // File Watcher / External Changes
+    'watcher.modifiedMessage': '"{fileName}" was modified on disk by an external program.',
+    'watcher.removedMessage': '"{fileName}" was removed or moved on disk.',
+    'watcher.reloadFromDisk': 'Reload from Disk',
+    'watcher.keepMine': 'Keep Mine',
+    'watcher.viewDiff': 'View Diff',
+    'watcher.hideDiff': 'Hide Diff',
+    'watcher.saveAs': 'Save As',
+    'watcher.closeTab': 'Close Tab',
+    'watcher.diffStats': '+{added} / -{removed}',
+    'watcher.diffUnchanged': 'No differences',
+    'watcher.diffTruncated': 'Diff output was truncated because the file is too large.',
+    'watcher.loadingDiff': 'Computing diff...',
+    'watcher.diffDirection': 'Disk version → Editor version',
+    'watcher.reloadedToast': 'Reloaded "{fileName}" from disk.',
+    'watcher.reloadError': 'Failed to reload file from disk: {error}',
+    'watcher.diffError': 'Failed to compute diff: {error}',
 
     // Common & Toast
     'common.confirm': 'Confirm',

@@ -1,6 +1,7 @@
 use crate::commands::fs_ops::{scan_dir_recursive, write_path_with_history};
 use crate::commands::history_ops::HistoryState;
 use crate::models::{OpenDirectoryResult, OpenFileResult};
+use crate::watcher::WatcherState;
 use std::path::Path;
 use tauri::State;
 
@@ -55,6 +56,7 @@ pub async fn open_pdf_dialog() -> Result<Option<String>, String> {
 pub async fn save_file_dialog(
     app: tauri::AppHandle,
     history: State<'_, HistoryState>,
+    watcher: State<'_, WatcherState>,
     default_name: Option<String>,
     default_dir: Option<String>,
     content: Option<String>,
@@ -76,6 +78,7 @@ pub async fn save_file_dialog(
         Some(file) => {
             let path = file.path().to_path_buf();
             if let Some(text) = content {
+                watcher.0.mark_self_write(&path);
                 write_path_with_history(history.0.clone(), &path, text, "manual".to_string())
                     .await?;
             }

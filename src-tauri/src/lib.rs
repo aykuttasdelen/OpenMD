@@ -3,6 +3,7 @@ pub mod history_store;
 pub mod logging;
 pub mod menu;
 pub mod models;
+pub mod watcher;
 
 use commands::history_ops::HistoryState;
 use commands::{dialogs, export_ops, fs_ops, history_ops, image_ops, ocr_ops};
@@ -339,6 +340,8 @@ pub fn run() {
 
             let history_available = history_store.is_some();
             app.manage(HistoryState(history_store));
+            let workspace_watcher = Arc::new(watcher::WorkspaceWatcher::new(Some(handle.clone())));
+            app.manage(watcher::WatcherState(workspace_watcher));
             app.manage(AppDiagnosticsState {
                 history_available,
                 log_file_path,
@@ -396,6 +399,8 @@ pub fn run() {
             history_ops::history_list_snapshots_by_file_id,
             history_ops::history_get_snapshot_content,
             history_ops::history_diff_snapshot,
+            history_ops::diff_strings,
+            history_ops::history_record_pre_restore,
             history_ops::history_restore_snapshot,
             history_ops::history_list_deleted_files,
             history_ops::history_recover_file,
@@ -409,6 +414,7 @@ pub fn run() {
             history_ops::recents_get,
             history_ops::recents_add,
             history_ops::recents_clear,
+            watcher::watcher_set_targets,
             consume_pending_opened_files,
             set_menu_language,
             get_default_documents_dir,
@@ -656,21 +662,21 @@ mod tests {
         let dir = tempdir().unwrap();
         let base = dir.path().to_str().unwrap().to_string();
 
-        assert!(fs_ops::create_file(base.clone(), "../escape.md".to_string()).await.is_err());
-        assert!(fs_ops::create_file(base.clone(), "sub/file.md".to_string()).await.is_err());
-        assert!(fs_ops::create_file(base.clone(), "..".to_string()).await.is_err());
-        assert!(fs_ops::create_file(base.clone(), String::new()).await.is_err());
+        assert!(fs_ops::create_file_inner(base.clone(), "../escape.md".to_string()).await.is_err());
+        assert!(fs_ops::create_file_inner(base.clone(), "sub/file.md".to_string()).await.is_err());
+        assert!(fs_ops::create_file_inner(base.clone(), "..".to_string()).await.is_err());
+        assert!(fs_ops::create_file_inner(base.clone(), String::new()).await.is_err());
 
         assert!(fs_ops::create_directory(base.clone(), "../dir".to_string()).await.is_err());
         assert!(fs_ops::get_available_path(base.clone(), "../x.md".to_string()).await.is_err());
 
-        let created_path = fs_ops::create_file(base.clone(), "CaseTest.MD".to_string())
+        let created_path = fs_ops::create_file_inner(base.clone(), "CaseTest.MD".to_string())
             .await
             .unwrap();
         assert!(created_path.ends_with("CaseTest.MD"));
         let created_content = fs::read_to_string(&created_path).unwrap();
         assert!(created_content.contains("# CaseTest"));
-        assert!(fs_ops::create_file(base.clone(), "CaseTest.MD".to_string()).await.is_err());
+        assert!(fs_ops::create_file_inner(base.clone(), "CaseTest.MD".to_string()).await.is_err());
 
         let utf8_file = dir.path().join("Ö2.md");
         fs::write(&utf8_file, "test").unwrap();

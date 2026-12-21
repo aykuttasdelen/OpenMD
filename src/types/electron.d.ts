@@ -139,6 +139,12 @@ export interface RecentEntries {
   workspaces: string[];
 }
 
+export interface ExternalChangeEvent {
+  changedPaths: string[];
+  removedPaths: string[];
+  treeDirty: boolean;
+}
+
 export interface ElectronAPI {
   readFile: (filePath: string) => Promise<string>;
   writeFile: (filePath: string, content: string, saveSource?: SaveSource) => Promise<boolean>;
@@ -194,6 +200,10 @@ export interface ElectronAPI {
     snapshotId: number,
     targetDir?: string | null
   ) => Promise<RecoverFileResult>;
+  historyRecordPreRestore?: (filePath: string, content: string) => Promise<boolean>;
+  diffStrings?: (oldContent: string, newContent: string) => Promise<DiffResult>;
+  watcherSetTargets?: (workspaceRoot: string | null, openFilePaths: string[]) => Promise<boolean>;
+  onExternalChange?: (callback: (event: ExternalChangeEvent) => void) => () => void;
   historyDeleteFileHistory: (fileId: number) => Promise<boolean>;
   historyClearAll: () => Promise<boolean>;
   historyGetStats: () => Promise<HistoryStats>;

@@ -574,49 +574,7 @@ impl HistoryStore {
         current_content: &str,
     ) -> Result<DiffResult, String> {
         let old_content = self.get_snapshot_content(snapshot_id)?;
-        let diff = TextDiff::from_lines(old_content.as_str(), current_content);
-
-        let mut lines = Vec::new();
-        let mut added_count = 0usize;
-        let mut removed_count = 0usize;
-        let mut unchanged_count = 0usize;
-        let mut truncated = false;
-
-        for change in diff.iter_all_changes() {
-            let tag = match change.tag() {
-                ChangeTag::Equal => {
-                    unchanged_count += 1;
-                    "equal"
-                }
-                ChangeTag::Insert => {
-                    added_count += 1;
-                    "insert"
-                }
-                ChangeTag::Delete => {
-                    removed_count += 1;
-                    "delete"
-                }
-            };
-
-            if lines.len() < MAX_DIFF_LINES {
-                lines.push(DiffLine {
-                    tag: tag.to_string(),
-                    old_line_no: change.old_index().map(|idx| idx + 1),
-                    new_line_no: change.new_index().map(|idx| idx + 1),
-                    content: change.value().trim_end_matches(['\r', '\n']).to_string(),
-                });
-            } else {
-                truncated = true;
-            }
-        }
-
-        Ok(DiffResult {
-            lines,
-            added_count,
-            removed_count,
-            unchanged_count,
-            truncated,
-        })
+        Ok(compute_line_diff(&old_content, current_content))
     }
 
     /// Updates tracked file paths after a file or directory rename, merging collisions cleanly.
@@ -1258,6 +1216,53 @@ fn map_snapshot_summary(row: &Row<'_>) -> rusqlite::Result<SnapshotSummary> {
         line_count: row.get(6)?,
         word_count: row.get(7)?,
     })
+}
+
+/// Computes a line-level diff between `old_content` and `new_content`, capping output at `MAX_DIFF_LINES`.
+pub(crate) fn compute_line_diff(old_content: &str, new_content: &str) -> DiffResult {
+    let diff = TextDiff::from_lines(old_content, new_content);
+
+    let mut lines = Vec::new();
+    let mut added_count = 0usize;
+    let mut removed_count = 0usize;
+    let mut unchanged_count = 0usize;
+    let mut truncated = false;
+
+    for change in diff.iter_all_changes() {
+        let tag = match change.tag() {
+            ChangeTag::Equal => {
+                unchanged_count += 1;
+                "equal"
+            }
+            ChangeTag::Insert => {
+                added_count += 1;
+                "insert"
+            }
+            ChangeTag::Delete => {
+                removed_count += 1;
+                "delete"
+            }
+        };
+
+        if lines.len() < MAX_DIFF_LINES {
+            lines.push(DiffLine {
+                tag: tag.to_string(),
+                old_line_no: change.old_index().map(|idx| idx + 1),
+                new_line_no: change.new_index().map(|idx| idx + 1),
+                content: change.value().trim_end_matches(['\r', '\n']).to_string(),
+            });
+        } else {
+            truncated = true;
+        }
+    }
+
+    DiffResult {
+        lines,
+        added_count,
+        removed_count,
+        unchanged_count,
+        truncated,
+    }
 }
 
 #[cfg(test)]

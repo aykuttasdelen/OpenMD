@@ -19,6 +19,7 @@ import {
   RecoverFileResult,
   SessionDraftRecord,
   RecentEntries,
+  ExternalChangeEvent,
 } from '../types/electron';
 import { escapeHtml, getExternalLinkHref } from '../utils/markdownUtils';
 
@@ -486,6 +487,28 @@ export const tauriAPI = {
 
   sessionSetPref: async (key: string, value: string): Promise<boolean> => {
     return invoke<boolean>('session_set_pref', { key, value });
+  },
+
+  watcherSetTargets: async (
+    workspaceRoot: string | null,
+    openFilePaths: string[]
+  ): Promise<boolean> => {
+    return invoke<boolean>('watcher_set_targets', { workspaceRoot, openFilePaths });
+  },
+
+  onExternalChange: (callback: (event: ExternalChangeEvent) => void): (() => void) => {
+    return subscribeEvent<ExternalChangeEvent>('fs:external-change', callback);
+  },
+
+  diffStrings: async (oldContent: string, newContent: string): Promise<DiffResult> => {
+    return invoke<DiffResult>('diff_strings', { oldContent, newContent });
+  },
+
+  historyRecordPreRestore: async (
+    filePath: string,
+    content: string
+  ): Promise<boolean> => {
+    return invoke<boolean>('history_record_pre_restore', { filePath, content });
   },
 };
 

@@ -6,6 +6,7 @@ use crate::history_store::{
     DeletedFileSummary, DiffResult, HistorySettings, HistoryStats, HistoryStore, RecentEntries,
     SessionDraftRecord, SnapshotSummary, MAX_SNAPSHOT_BYTES,
 };
+use crate::watcher::{WatcherState, WorkspaceWatcher};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -199,6 +200,16 @@ pub async fn recover_file_inner(
     snapshot_id: i64,
     target_dir: Option<String>,
 ) -> Result<RecoverFileResult, String> {
+    recover_file_inner_with_watcher(store, file_id, snapshot_id, target_dir, None).await
+}
+
+async fn recover_file_inner_with_watcher(
+    store: Arc<HistoryStore>,
+    file_id: i64,
+    snapshot_id: i64,
+    target_dir: Option<String>,
+    watcher: Option<&WorkspaceWatcher>,
+) -> Result<RecoverFileResult, String> {
     let (tracked, content) = run_blocking_store(Arc::clone(&store), move |s| {
         let tracked = s.get_tracked_file(file_id)?;
         validate_single_component(&tracked.file_name)?;
@@ -234,6 +245,10 @@ pub async fn recover_file_inner(
     })
     .await
     .map_err(|e| format!("Failed to resolve destination path: {e}"))??;
+
+    if let Some(w) = watcher {
+        w.mark_self_write(&dest_path);
+    }
 
     let mut file = tokio::fs::OpenOptions::new()
         .write(true)
@@ -330,16 +345,41 @@ pub async fn history_diff_snapshot(
     run_blocking_store(store, move |s| s.diff_snapshot(snapshot_id, &current_content)).await
 }
 
+/// Computes a line-level diff between two arbitrary UTF-8 strings.
+#[tauri::command]
+pub fn diff_strings(old_content: String, new_content: String) -> DiffResult {
+    crate::history_store::compute_line_diff(&old_content, &new_content)
+}
+
+/// Best-effort saves current unsaved content as a `pre_restore` snapshot before reloading from disk.
+#[tauri::command]
+pub async fn history_record_pre_restore(
+    state: State<'_, HistoryState>,
+    file_path: String,
+    content: String,
+) -> Result<bool, String> {
+    let Ok(store) = state.store() else {
+        return Ok(false);
+    };
+    run_blocking_store(store, move |s| {
+        let recorded = s.record_snapshot(&file_path, &content, "pre_restore")?;
+        Ok(recorded.is_some())
+    })
+    .await
+}
+
 /// Restores a snapshot to disk, saving current edits first and authorizing asset paths.
 #[tauri::command]
 pub async fn history_restore_snapshot(
     app: AppHandle,
     state: State<'_, HistoryState>,
+    watcher: State<'_, WatcherState>,
     file_path: String,
     snapshot_id: i64,
     current_content: String,
 ) -> Result<String, String> {
     let store = state.store()?;
+    watcher.0.mark_self_write(Path::new(&file_path));
     let restored =
         restore_snapshot_inner(store, file_path.clone(), snapshot_id, current_content).await?;
     let path = Path::new(&file_path);
@@ -362,12 +402,20 @@ pub async fn history_list_deleted_files(
 pub async fn history_recover_file(
     app: AppHandle,
     state: State<'_, HistoryState>,
+    watcher: State<'_, WatcherState>,
     file_id: i64,
     snapshot_id: i64,
     target_dir: Option<String>,
 ) -> Result<RecoverFileResult, String> {
     let store = state.store()?;
-    let result = recover_file_inner(store, file_id, snapshot_id, target_dir).await?;
+    let result = recover_file_inner_with_watcher(
+        store,
+        file_id,
+        snapshot_id,
+        target_dir,
+        Some(watcher.0.as_ref()),
+    )
+    .await?;
     let path = Path::new(&result.file_path);
     register_asset_file_parent(path);
     allow_asset_file_parent(&app, path);
