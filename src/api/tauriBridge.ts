@@ -20,6 +20,8 @@ import {
   SessionDraftRecord,
   RecentEntries,
   ExternalChangeEvent,
+  WorkspaceSearchResult,
+  WorkspaceFileListResult,
 } from '../types/electron';
 import { escapeHtml, getExternalLinkHref } from '../utils/markdownUtils';
 
@@ -516,6 +518,30 @@ export const tauriAPI = {
     content: string
   ): Promise<boolean> => {
     return invoke<boolean>('history_record_pre_restore', { filePath, content });
+  },
+
+  searchWorkspaceFiles: async (
+    rootDir: string,
+    query: string,
+    options?: { caseSensitive?: boolean; useRegex?: boolean; maxResults?: number }
+  ): Promise<WorkspaceSearchResult> => {
+    return invoke<WorkspaceSearchResult>('search_workspace_files', {
+      rootDir,
+      query,
+      caseSensitive: options?.caseSensitive ?? false,
+      useRegex: options?.useRegex ?? false,
+      maxResults: options?.maxResults ?? null,
+    });
+  },
+
+  listWorkspaceFiles: async (
+    rootDir: string,
+    maxFiles?: number
+  ): Promise<WorkspaceFileListResult> => {
+    return invoke<WorkspaceFileListResult>('list_workspace_files', {
+      rootDir,
+      maxFiles: maxFiles ?? null,
+    });
   },
 };
 

@@ -124,7 +124,9 @@ OpenMD adopts a **Web-Native Hybrid Architecture**:
 | `Cmd + Shift + H` | Version History |
 | `Cmd + W` | Close Active Tab |
 | `Cmd + P` | Command Palette |
+| `Cmd + Shift + P` | Command Palette (Commands Mode) |
 | `Cmd + F` | Search / Find in Editor |
+| `Cmd + Shift + F` | Search in Workspace |
 | `Cmd + B` | Bold Formatting (`**text**`) |
 | `Cmd + I` | Italic Formatting (`*text*`) |
 | `Cmd + K` | Insert Hyperlink |

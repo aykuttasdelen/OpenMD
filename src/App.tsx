@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense } from 'react';
 import { TitleBar } from './components/TitleBar';
 import { Sidebar } from './components/Sidebar';
 import { TabBar } from './components/TabBar';
@@ -15,6 +15,8 @@ import { HistoryModal } from './components/HistoryModal';
 import { ExternalChangeBanner, ExternalConflictState } from './components/ExternalChangeBanner';
 import { ToastContainer } from './components/ToastContainer';
 import { ConfirmModal } from './components/ConfirmModal';
+
+const WorkspaceSearchModal = React.lazy(() => import('./components/WorkspaceSearchModal'));
 import { useToast } from './hooks/useToast';
 import { useConfirm } from './hooks/useConfirm';
 import {
@@ -235,6 +237,8 @@ export const App: React.FC = () => {
   const [viewMode, setViewMode] = useState<ViewMode>('split');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [commandPaletteInitialQuery, setCommandPaletteInitialQuery] = useState('');
+  const [workspaceSearchOpen, setWorkspaceSearchOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [ocrModalOpen, setOcrModalOpen] = useState(false);
   const [ocrInitialPdfPath, setOcrInitialPdfPath] = useState<string | null>(null);
@@ -1525,6 +1529,36 @@ export const App: React.FC = () => {
     editorRef.current?.scrollToLine(line);
   };
 
+  const handleOpenWorkspaceFile = useCallback(async (filePath: string, fileName: string) => {
+    const existing = latestHandlersRef.current.tabs.find(t => t.filePath === filePath);
+    if (existing) {
+      setActiveTabId(existing.id);
+      setTimeout(() => editorRef.current?.focus(), 60);
+      return;
+    }
+
+    const api = getOpenMDAPI();
+    if (!api) return;
+    try {
+      const content = await api.readFile(filePath);
+      openFileInTab(filePath, fileName, content);
+      void api.recentsAdd?.('file', filePath).catch((err) => {
+        console.warn('Failed to record recent file:', err);
+      });
+    } catch (err: any) {
+      pushToast('error', t('app.fileOpenError', { error: err?.message || String(err) }));
+    }
+  }, [openFileInTab, pushToast, t]);
+
+  const handleOpenWorkspaceMatch = useCallback(async (
+    filePath: string,
+    fileName: string,
+    lineNumber: number
+  ) => {
+    await handleOpenWorkspaceFile(filePath, fileName);
+    setTimeout(() => editorRef.current?.scrollToLine(lineNumber), 80);
+  }, [handleOpenWorkspaceFile]);
+
   // Font size zoom controls
   const handleZoomIn = () => setFontSize(prev => Math.min(28, prev + 1));
   const handleZoomOut = () => setFontSize(prev => Math.max(11, prev - 1));
@@ -1793,7 +1827,13 @@ export const App: React.FC = () => {
         setSettingsModalOpen(prev => !prev);
       } else if (isCmd && e.key.toLowerCase() === 'p') {
         e.preventDefault();
-        setCommandPaletteOpen(prev => !prev);
+        if (e.shiftKey) {
+          setCommandPaletteInitialQuery('>');
+          setCommandPaletteOpen(true);
+        } else {
+          setCommandPaletteInitialQuery('');
+          setCommandPaletteOpen(prev => !prev);
+        }
       } else if (isCmd && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         handleInsertFormat('[', '](https://example.com)', 'link');
@@ -1830,7 +1870,11 @@ export const App: React.FC = () => {
         setViewMode('preview');
       } else if (isCmd && e.key.toLowerCase() === 'f') {
         e.preventDefault();
-        editorRef.current?.openFind();
+        if (e.shiftKey) {
+          setWorkspaceSearchOpen(prev => !prev);
+        } else {
+          editorRef.current?.openFind();
+        }
       } else if (isCmd && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         handleInsertFormat('**', '**', 'bold');
@@ -1875,7 +1919,15 @@ export const App: React.FC = () => {
         case 'view-editor': setViewMode('editor'); break;
         case 'view-split': setViewMode('split'); break;
         case 'view-preview': setViewMode('preview'); break;
-        case 'command-palette': setCommandPaletteOpen(true); break;
+        case 'search-workspace': setWorkspaceSearchOpen(true); break;
+        case 'command-palette':
+          setCommandPaletteInitialQuery('');
+          setCommandPaletteOpen(true);
+          break;
+        case 'command-palette-commands':
+          setCommandPaletteInitialQuery('>');
+          setCommandPaletteOpen(true);
+          break;
         case 'open-settings': setSettingsModalOpen(true); break;
         case 'export-html': setExportModalOpen(true); break;
         case 'export-pdf': setExportModalOpen(true); break;
@@ -2249,6 +2301,13 @@ export const App: React.FC = () => {
       action: () => editorRef.current?.openFind()
     },
     {
+      id: 'cmd-search-workspace',
+      title: t('command.searchWorkspace'),
+      shortcut: 'Cmd+Shift+F',
+      icon: <Search size={16} />,
+      action: () => setWorkspaceSearchOpen(true)
+    },
+    {
       id: 'cmd-zoom-in',
       title: t('command.zoomIn'),
       shortcut: 'Cmd++',
@@ -2309,7 +2368,10 @@ export const App: React.FC = () => {
           setOcrModalOpen(true);
         }}
         onOpenHistory={() => openHistoryModal('current')}
-        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        onOpenCommandPalette={() => {
+          setCommandPaletteInitialQuery('');
+          setCommandPaletteOpen(true);
+        }}
         onOpenSettings={() => setSettingsModalOpen(true)}
       />
 
@@ -2509,12 +2571,35 @@ export const App: React.FC = () => {
         </div>
       </div>
 
-      {/* Command Palette */}
+      {/* Command Palette / Unified Quick Switcher */}
       <CommandPalette
         isOpen={commandPaletteOpen}
         onClose={() => setCommandPaletteOpen(false)}
         commands={commands}
+        initialQuery={commandPaletteInitialQuery}
+        tabs={tabs}
+        activeTabId={activeTabId}
+        outlineItems={outlineItems}
+        rootFolderPath={rootFolderPath}
+        onSelectTab={(id) => {
+          setActiveTabId(id);
+          setTimeout(() => editorRef.current?.focus(), 60);
+        }}
+        onOpenWorkspaceFile={handleOpenWorkspaceFile}
+        onSelectHeading={handleSelectHeading}
       />
+
+      {/* Lazy-loaded Workspace Search Modal (Cmd+Shift+F) */}
+      <Suspense fallback={null}>
+        {workspaceSearchOpen && (
+          <WorkspaceSearchModal
+            isOpen={workspaceSearchOpen}
+            onClose={() => setWorkspaceSearchOpen(false)}
+            rootFolderPath={rootFolderPath}
+            onOpenMatch={handleOpenWorkspaceMatch}
+          />
+        )}
+      </Suspense>
 
       {/* Export Modal */}
       <ExportModal

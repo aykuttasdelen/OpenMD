@@ -180,7 +180,9 @@ pub fn build_app_menu(
             &PredefinedMenuItem::select_all(app, Some(if is_english { "Select All" } else { "Tümünü Seç" }))?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "find", if is_english { "Find..." } else { "Bul..." }, true, Some("CmdOrCtrl+F"))?,
-            &MenuItem::with_id(app, "command-palette", if is_english { "Command Palette..." } else { "Komut Paleti..." }, true, Some("CmdOrCtrl+P"))?,
+            &MenuItem::with_id(app, "search-workspace", if is_english { "Search in Workspace..." } else { "Çalışma Alanında Ara..." }, true, Some("CmdOrCtrl+Shift+F"))?,
+            &MenuItem::with_id(app, "command-palette", if is_english { "Quick Switcher..." } else { "Hızlı Geçiş..." }, true, Some("CmdOrCtrl+P"))?,
+            &MenuItem::with_id(app, "command-palette-commands", if is_english { "Command Palette..." } else { "Komut Paleti..." }, true, Some("CmdOrCtrl+Shift+P"))?,
         ],
     )?;
 

@@ -6,7 +6,7 @@ pub mod models;
 pub mod watcher;
 
 use commands::history_ops::HistoryState;
-use commands::{dialogs, export_ops, fs_ops, history_ops, image_ops, ocr_ops};
+use commands::{dialogs, export_ops, fs_ops, history_ops, image_ops, ocr_ops, search_ops};
 use history_store::{HistoryStore, RecentEntries};
 use menu::{build_app_menu, handle_menu_event};
 use std::path::{Path, PathBuf};
@@ -416,6 +416,8 @@ pub fn run() {
             history_ops::recents_add,
             history_ops::recents_clear,
             watcher::watcher_set_targets,
+            search_ops::search_workspace_files,
+            search_ops::list_workspace_files,
             consume_pending_opened_files,
             set_menu_language,
             get_default_documents_dir,

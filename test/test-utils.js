@@ -270,6 +270,10 @@ import {
   buildCopyTabTitle,
   clampHistorySettings
 } from '../src/utils/historyUtils.ts';
+import {
+  fuzzyScore,
+  rankFuzzyItems
+} from '../src/utils/fuzzySearch.ts';
 
 assert.strictEqual(isMarkdownFileName('note.md'), true, 'Should accept .md');
 assert.strictEqual(isMarkdownFileName('component.mdx'), true, 'Should accept .mdx');
@@ -1459,6 +1463,47 @@ console.log('✓ Task 8 shortcut consistency and i18n cleanup test passed');
   );
 
   console.log('✓ Task 3 Auto-Save external conflict pause contract test passed');
+}
+
+// Test 31: Fuzzy search scoring & ranking (fuzzySearch.ts)
+{
+  const prefixScore = fuzzyScore('note', 'notebook-guide.md');
+  const substrScore = fuzzyScore('note', 'daily-notes.md');
+  const subseqScore = fuzzyScore('note', 'n_o_t_e_pad.md');
+  const nonMatchScore = fuzzyScore('note', 'readme.md');
+
+  assert(prefixScore > substrScore, `Expected prefix (${prefixScore}) > contiguous substring (${substrScore})`);
+  assert(substrScore > subseqScore, `Expected contiguous substring (${substrScore}) > subsequence (${subseqScore})`);
+  assert(subseqScore > 0, `Expected subsequence (${subseqScore}) > 0`);
+  assert.strictEqual(nonMatchScore, 0, 'Non-matching candidate must score 0');
+
+  const ranked = rankFuzzyItems(
+    [
+      { id: 'miss', name: 'readme.md' },
+      { id: 'subseq', name: 'n-o-t-e-pad.md' },
+      { id: 'substr', name: 'my-notes.md' },
+      { id: 'prefix', name: 'notes-app.md' },
+      { id: 'exact', name: 'note' },
+    ],
+    'note',
+    (item) => item.name
+  );
+  assert.deepStrictEqual(
+    ranked.map((item) => item.id),
+    ['exact', 'prefix', 'substr', 'subseq'],
+    'rankFuzzyItems must order exact > prefix > contiguous substring > subsequence and filter out non-matches'
+  );
+
+  const emptyQueryRanked = rankFuzzyItems(['b.md', 'a.md'], '   ', (x) => x);
+  assert.deepStrictEqual(emptyQueryRanked, ['b.md', 'a.md'], 'Empty/whitespace query must preserve original item order');
+
+  assert(/"search-workspace"[\s\S]*?Some\("CmdOrCtrl\+Shift\+F"\)/.test(menuRsSource), 'menu.rs must bind search-workspace to CmdOrCtrl+Shift+F');
+  assert(/"command-palette-commands"[\s\S]*?Some\("CmdOrCtrl\+Shift\+P"\)/.test(menuRsSource), 'menu.rs must bind command-palette-commands to CmdOrCtrl+Shift+P');
+  assert(readmeSource.includes('| `Cmd + Shift + F` | Search in Workspace |'), 'README.md must document Cmd + Shift + F');
+  assert(readmeSource.includes('| `Cmd + Shift + P` | Command Palette (Commands Mode) |'), 'README.md must document Cmd + Shift + P');
+  assert(/React\.lazy\(\(\) => import\('\.\/components\/WorkspaceSearchModal'\)\)/.test(appSource), 'App.tsx must lazy-load WorkspaceSearchModal');
+
+  console.log('✓ Task 5 fuzzySearch scoring & ranking test passed');
 }
 
 console.log('\nAll automated tests passed successfully! 🎉');

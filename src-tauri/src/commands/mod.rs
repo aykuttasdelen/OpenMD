@@ -4,3 +4,4 @@ pub mod fs_ops;
 pub mod history_ops;
 pub mod image_ops;
 pub mod ocr_ops;
+pub mod search_ops;

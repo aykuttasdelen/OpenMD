@@ -128,7 +128,16 @@ export const translations: Record<Language, Translations> = {
     'status.autoSaveError': 'Oto-kayıt hatası',
 
     // CommandPalette
-    'command.placeholder': 'Bir komut veya eylem yazın...',
+    'command.placeholder': 'Dosya, başlık veya komut ara (> komutlar, # başlıklar)...',
+    'command.commandsPlaceholder': 'Bir komut veya eylem yazın...',
+    'command.headingsPlaceholder': 'Aktif belgedeki başlıklarda ara...',
+    'command.searchWorkspace': 'Çalışma Alanında Ara...',
+    'command.sectionTabs': 'Açık Sekmeler',
+    'command.sectionFiles': 'Çalışma Alanı Dosyaları',
+    'command.sectionHeadings': 'Belge Başlıkları',
+    'command.sectionCommands': 'Komutlar',
+    'command.openTabBadge': 'Açık',
+    'command.hintModes': '> komutlar • # başlıklar',
     'command.newDoc': 'Yeni Belge Oluştur',
     'command.openDoc': 'Markdown Dosyası Aç...',
     'command.openFolder': 'Klasör Çalışma Alanı Aç...',
@@ -324,7 +333,20 @@ export const translations: Record<Language, Translations> = {
     'common.confirm': 'Onayla',
     'common.cancel': 'İptal',
     'common.close': 'Kapat',
-    'toast.dismiss': 'Kapat'
+    'toast.dismiss': 'Kapat',
+
+    // Workspace Search
+    'search.placeholder': 'Çalışma alanındaki tüm dosyalarda ara...',
+    'search.noWorkspace': 'Dosyalarda arama yapmak için önce bir çalışma alanı klasörü açın.',
+    'search.caseSensitive': 'Büyük/Küçük Harf Duyarlı',
+    'search.regex': 'Düzenli İfade (Regex)',
+    'search.searching': 'Aranıyor...',
+    'search.noResults': 'Eşleşen sonuç bulunamadı.',
+    'search.stats': '{matches} eşleşme ({files} dosya, {time} ms)',
+    'search.truncated': '(ilk sonuçlarla sınırlandırıldı)',
+    'search.desktopOnly': 'Çalışma alanı araması masaüstü uygulamasında desteklenir.',
+    'search.openHint': 'Açmak için Enter • Gezinmek için ↑↓ • Kapatmak için Esc',
+    'search.error': 'Arama sırasında hata oluştu.'
   },
   en: {
     // App
@@ -449,7 +471,16 @@ export const translations: Record<Language, Translations> = {
     'status.autoSaveError': 'Auto-save error',
 
     // CommandPalette
-    'command.placeholder': 'Type a command or action...',
+    'command.placeholder': 'Search files, headings, or commands (> commands, # headings)...',
+    'command.commandsPlaceholder': 'Type a command or action...',
+    'command.headingsPlaceholder': 'Search headings in active document...',
+    'command.searchWorkspace': 'Search in Workspace...',
+    'command.sectionTabs': 'Open Tabs',
+    'command.sectionFiles': 'Workspace Files',
+    'command.sectionHeadings': 'Document Headings',
+    'command.sectionCommands': 'Commands',
+    'command.openTabBadge': 'Open',
+    'command.hintModes': '> commands • # headings',
     'command.newDoc': 'Create New Document',
     'command.openDoc': 'Open Markdown File...',
     'command.openFolder': 'Open Folder Workspace...',
@@ -645,7 +676,20 @@ export const translations: Record<Language, Translations> = {
     'common.confirm': 'Confirm',
     'common.cancel': 'Cancel',
     'common.close': 'Close',
-    'toast.dismiss': 'Dismiss'
+    'toast.dismiss': 'Dismiss',
+
+    // Workspace Search
+    'search.placeholder': 'Search across workspace files...',
+    'search.noWorkspace': 'Open a workspace folder first to search across files.',
+    'search.caseSensitive': 'Match Case',
+    'search.regex': 'Use Regular Expression',
+    'search.searching': 'Searching...',
+    'search.noResults': 'No matching results found.',
+    'search.stats': '{matches} matches ({files} files, {time} ms)',
+    'search.truncated': '(truncated to max results)',
+    'search.desktopOnly': 'Workspace search is supported in the desktop application.',
+    'search.openHint': 'Enter to open • ↑↓ to navigate • Esc to close',
+    'search.error': 'Search failed.'
   }
 };
 

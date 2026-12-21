@@ -146,6 +146,35 @@ export interface ExternalChangeEvent {
   treeDirty: boolean;
 }
 
+export interface WorkspaceSearchMatch {
+  filePath: string;
+  fileName: string;
+  relativePath: string;
+  lineNumber: number;
+  lineText: string;
+  matchStart: number;
+  matchEnd: number;
+}
+
+export interface WorkspaceSearchResult {
+  matches: WorkspaceSearchMatch[];
+  truncated: boolean;
+  scannedFiles: number;
+  elapsedMs: number;
+}
+
+export interface WorkspaceFileEntry {
+  path: string;
+  name: string;
+  relativePath: string;
+  firstHeading: string | null;
+}
+
+export interface WorkspaceFileListResult {
+  files: WorkspaceFileEntry[];
+  truncated: boolean;
+}
+
 export interface ElectronAPI {
   readFile: (filePath: string) => Promise<string>;
   writeFile: (filePath: string, content: string, saveSource?: SaveSource) => Promise<boolean>;
@@ -206,6 +235,12 @@ export interface ElectronAPI {
   diffStrings?: (oldContent: string, newContent: string) => Promise<DiffResult>;
   watcherSetTargets?: (workspaceRoot: string | null, openFilePaths: string[]) => Promise<boolean>;
   onExternalChange?: (callback: (event: ExternalChangeEvent) => void) => () => void;
+  searchWorkspaceFiles?: (
+    rootDir: string,
+    query: string,
+    options?: { caseSensitive?: boolean; useRegex?: boolean; maxResults?: number }
+  ) => Promise<WorkspaceSearchResult>;
+  listWorkspaceFiles?: (rootDir: string, maxFiles?: number) => Promise<WorkspaceFileListResult>;
   historyDeleteFileHistory: (fileId: number) => Promise<boolean>;
   historyClearAll: () => Promise<boolean>;
   historyGetStats: () => Promise<HistoryStats>;
