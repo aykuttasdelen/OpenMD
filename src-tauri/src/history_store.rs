@@ -5,6 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use similar::{ChangeTag, TextDiff};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -88,6 +89,19 @@ pub struct TrackedFileRecord {
     pub file_name: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDraftRecord {
+    pub tab_id: String,
+    pub title: String,
+    pub file_path: Option<String>,
+    pub content: String,
+    pub saved_content: String,
+    pub is_modified: bool,
+    pub sort_order: i64,
+    pub updated_at: i64,
+}
+
 /// Persistent SQLite-backed version history store and line-level diff engine.
 pub struct HistoryStore {
     conn: Mutex<Connection>,
@@ -95,7 +109,7 @@ pub struct HistoryStore {
 }
 
 impl HistoryStore {
-    /// Opens (or creates) the SQLite database at `db_path`, configures PRAGMAs, and applies schema v1.
+    /// Opens (or creates) the SQLite database at `db_path`, configures PRAGMAs, and applies schema migrations up to v2.
     pub fn open(db_path: PathBuf) -> Result<Self, String> {
         if let Some(parent) = db_path.parent()
             && !parent.as_os_str().is_empty()
@@ -104,12 +118,28 @@ impl HistoryStore {
         }
 
         let conn = Connection::open(&db_path).map_err(|e| e.to_string())?;
+        let current_version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        let has_tracked_files: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tracked_files')",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| e.to_string())?
+            != 0;
+
+        if current_version == 0 && !has_tracked_files {
+            conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")
+                .map_err(|e| e.to_string())?;
+        }
+
         conn.execute_batch(
             "
             PRAGMA journal_mode = WAL;
             PRAGMA foreign_keys = ON;
             PRAGMA busy_timeout = 5000;
-            PRAGMA user_version = 1;
 
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
@@ -139,9 +169,30 @@ impl HistoryStore {
 
             CREATE INDEX IF NOT EXISTS idx_snapshots_file_created
                 ON snapshots(file_id, created_at DESC, id DESC);
+
+            CREATE TABLE IF NOT EXISTS session_drafts (
+                tab_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                file_path TEXT,
+                content TEXT NOT NULL,
+                saved_content TEXT NOT NULL,
+                is_modified INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS app_prefs (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             ",
         )
         .map_err(|e| e.to_string())?;
+
+        if current_version < 2 {
+            conn.execute_batch("PRAGMA user_version = 2;")
+                .map_err(|e| e.to_string())?;
+        }
 
         conn.execute(
             "
@@ -291,10 +342,10 @@ impl HistoryStore {
 
         let size_bytes = content.len();
         if size_bytes > MAX_SNAPSHOT_BYTES {
-            eprintln!(
+            crate::logging::log_warn(&format!(
                 "[history_store] skipping snapshot for {}: {} bytes exceeds {} byte limit",
                 file_path, size_bytes, MAX_SNAPSHOT_BYTES
-            );
+            ));
             return Ok(None);
         }
 
@@ -728,14 +779,116 @@ impl HistoryStore {
             .map_err(|e| e.to_string())?
         };
 
-        candidates.retain(|item| !Path::new(&item.file_path).exists());
+        candidates.retain(|item| {
+            let path = Path::new(&item.file_path);
+            !is_path_on_unmounted_volume(path) && !path.exists()
+        });
         Ok(candidates)
     }
 
-    /// Permanently deletes a tracked file and all its snapshots via cascade.
+    /// Loads persisted session draft tabs ordered by `sort_order`.
+    pub fn load_session_drafts(&self) -> Result<Vec<SessionDraftRecord>, String> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT tab_id, title, file_path, content, saved_content,
+                        is_modified, sort_order, updated_at
+                 FROM session_drafts
+                 ORDER BY sort_order ASC, rowid ASC",
+            )
+            .map_err(|e| e.to_string())?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(SessionDraftRecord {
+                    tab_id: row.get(0)?,
+                    title: row.get(1)?,
+                    file_path: row.get(2)?,
+                    content: row.get(3)?,
+                    saved_content: row.get(4)?,
+                    is_modified: row.get::<_, i64>(5)? != 0,
+                    sort_order: row.get(6)?,
+                    updated_at: row.get(7)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(rows)
+    }
+
+    /// Atomically replaces all stored session draft tabs in a single transaction.
+    pub fn save_session_drafts(&self, drafts: &[SessionDraftRecord]) -> Result<(), String> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM session_drafts", [])
+            .map_err(|e| e.to_string())?;
+
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO session_drafts (
+                        tab_id, title, file_path, content, saved_content,
+                        is_modified, sort_order, updated_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                )
+                .map_err(|e| e.to_string())?;
+
+            for draft in drafts {
+                stmt.execute(params![
+                    draft.tab_id,
+                    draft.title,
+                    draft.file_path,
+                    draft.content,
+                    draft.saved_content,
+                    i64::from(draft.is_modified),
+                    draft.sort_order,
+                    draft.updated_at,
+                ])
+                .map_err(|e| e.to_string())?;
+            }
+        }
+
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Returns all persisted application preferences.
+    pub fn get_app_prefs(&self) -> Result<HashMap<String, String>, String> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare("SELECT key, value FROM app_prefs")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+
+        let mut prefs = HashMap::new();
+        for row in rows {
+            let (key, value) = row.map_err(|e| e.to_string())?;
+            prefs.insert(key, value);
+        }
+        Ok(prefs)
+    }
+
+    /// Persists a single application preference, overwriting any existing value for `key`.
+    pub fn set_app_pref(&self, key: &str, value: &str) -> Result<(), String> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO app_prefs (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Permanently deletes a tracked file and all its snapshots via cascade, then reclaims free pages.
     pub fn delete_file_history(&self, file_id: i64) -> Result<(), String> {
         let conn = self.lock_conn()?;
         conn.execute("DELETE FROM tracked_files WHERE id = ?1", params![file_id])
+            .map_err(|e| e.to_string())?;
+        conn.execute_batch("PRAGMA incremental_vacuum;")
             .map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -749,7 +902,7 @@ impl HistoryStore {
         Ok(())
     }
 
-    /// Returns aggregate counts of tracked files, snapshots, and the database file size in bytes.
+    /// Returns aggregate counts of tracked files, snapshots, and DB + WAL/SHM size in bytes.
     pub fn get_stats(&self) -> Result<HistoryStats, String> {
         let (total_files, total_snapshots) = {
             let conn = self.lock_conn()?;
@@ -761,7 +914,9 @@ impl HistoryStore {
                 .map_err(|e| e.to_string())?;
             (total_files, total_snapshots)
         };
-        let db_size_bytes = fs::metadata(&self.db_path).map(|m| m.len()).unwrap_or(0);
+        let db_size_bytes = file_size_or_zero(&self.db_path)
+            .saturating_add(file_size_or_zero(&sidecar_path(&self.db_path, "-wal")))
+            .saturating_add(file_size_or_zero(&sidecar_path(&self.db_path, "-shm")));
 
         Ok(HistoryStats {
             total_files,
@@ -775,6 +930,34 @@ impl HistoryStore {
             .lock()
             .map_err(|e| format!("History DB mutex poisoned: {e}"))
     }
+}
+
+/// Returns `true` when `path` points inside a macOS `/Volumes/<name>` mount point that is absent.
+pub fn is_path_on_unmounted_volume(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::path::Component;
+        let mut components = path.components();
+        if matches!(components.next(), Some(Component::RootDir))
+            && let Some(Component::Normal(first)) = components.next()
+            && first == "Volumes"
+            && let Some(Component::Normal(volume)) = components.next()
+        {
+            return !Path::new("/Volumes").join(volume).exists();
+        }
+    }
+    let _ = path;
+    false
+}
+
+fn sidecar_path(db_path: &Path, suffix: &str) -> PathBuf {
+    let mut os = db_path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+fn file_size_or_zero(path: &Path) -> u64 {
+    fs::metadata(path).map(|m| m.len()).unwrap_or(0)
 }
 
 fn read_settings_from_conn(conn: &Connection) -> Result<HistorySettings, String> {
@@ -984,7 +1167,7 @@ mod tests {
             .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
             .unwrap();
 
-        assert_eq!(user_version, 1);
+        assert_eq!(user_version, 2);
         assert_eq!(journal_mode.to_lowercase(), "wal");
         assert_eq!(foreign_keys, 1);
     }
@@ -1376,5 +1559,160 @@ mod tests {
         store.delete_file_history(file_id).unwrap();
         assert!(store.get_tracked_file(file_id).is_err());
         assert!(store.list_snapshots_by_file_id(file_id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_open_does_not_downgrade_higher_user_version() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("history.db");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "
+                CREATE TABLE future_table (id INTEGER PRIMARY KEY);
+                PRAGMA user_version = 3;
+                ",
+            )
+            .unwrap();
+        }
+
+        let store = HistoryStore::open(db_path).unwrap();
+        let conn = store.conn.lock().unwrap();
+        let user_version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(user_version, 3);
+
+        for table in ["future_table", "session_drafts", "app_prefs"] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+                    params![table],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(exists, 1, "expected table '{table}' to exist");
+        }
+    }
+
+    #[test]
+    fn test_session_drafts_and_app_prefs_roundtrip() {
+        let dir = tempdir().unwrap();
+        let store = HistoryStore::open(dir.path().join("history.db")).unwrap();
+
+        let drafts = vec![
+            SessionDraftRecord {
+                tab_id: "tab-1".into(),
+                title: "Untitled".into(),
+                file_path: None,
+                content: "unsaved draft body".into(),
+                saved_content: String::new(),
+                is_modified: true,
+                sort_order: 0,
+                updated_at: 1_000,
+            },
+            SessionDraftRecord {
+                tab_id: "tab-2".into(),
+                title: "note.md".into(),
+                file_path: Some("/tmp/note.md".into()),
+                content: "edited".into(),
+                saved_content: "original".into(),
+                is_modified: true,
+                sort_order: 1,
+                updated_at: 2_000,
+            },
+        ];
+
+        store.save_session_drafts(&drafts).unwrap();
+        assert_eq!(store.load_session_drafts().unwrap(), drafts);
+
+        let replacement = vec![SessionDraftRecord {
+            tab_id: "tab-2".into(),
+            title: "note.md".into(),
+            file_path: Some("/tmp/note.md".into()),
+            content: "original".into(),
+            saved_content: "original".into(),
+            is_modified: false,
+            sort_order: 0,
+            updated_at: 3_000,
+        }];
+        store.save_session_drafts(&replacement).unwrap();
+        assert_eq!(store.load_session_drafts().unwrap(), replacement);
+
+        assert!(store.get_app_prefs().unwrap().is_empty());
+        store.set_app_pref("theme", "dark").unwrap();
+        store.set_app_pref("lang", "tr").unwrap();
+        let prefs = store.get_app_prefs().unwrap();
+        assert_eq!(prefs.get("theme").map(String::as_str), Some("dark"));
+        assert_eq!(prefs.get("lang").map(String::as_str), Some("tr"));
+
+        store.set_app_pref("theme", "light").unwrap();
+        let updated_prefs = store.get_app_prefs().unwrap();
+        assert_eq!(updated_prefs.get("theme").map(String::as_str), Some("light"));
+        assert_eq!(updated_prefs.get("lang").map(String::as_str), Some("tr"));
+    }
+
+    #[test]
+    fn test_stats_include_wal_size_and_incremental_vacuum() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("history.db");
+        let store = HistoryStore::open(db_path.clone()).unwrap();
+
+        {
+            let conn = store.conn.lock().unwrap();
+            let auto_vacuum: i64 = conn
+                .query_row("PRAGMA auto_vacuum", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(auto_vacuum, 2, "expected fresh DB auto_vacuum = INCREMENTAL (2)");
+        }
+
+        let payload = "line of content for wal stats\n".repeat(2_000);
+        store
+            .record_snapshot_at("/tmp/wal_doc.md", &payload, "manual", 1_000)
+            .unwrap()
+            .unwrap();
+        let file_id = store.list_snapshots("/tmp/wal_doc.md").unwrap()[0].file_id;
+
+        let db_file_len = fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
+        let mut wal_os = db_path.as_os_str().to_os_string();
+        wal_os.push("-wal");
+        let wal_file_len = fs::metadata(PathBuf::from(wal_os)).map(|m| m.len()).unwrap_or(0);
+        assert!(wal_file_len > 0, "expected WAL file to hold uncheckpointed pages");
+
+        let stats = store.get_stats().unwrap();
+        assert!(
+            stats.db_size_bytes >= db_file_len + wal_file_len,
+            "expected db_size_bytes ({}) >= db ({db_file_len}) + wal ({wal_file_len})",
+            stats.db_size_bytes
+        );
+
+        store.delete_file_history(file_id).unwrap();
+        assert!(store.list_snapshots_by_file_id(file_id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_is_path_on_unmounted_volume_skips_missing_macos_volume() {
+        let missing_vol_path = "/Volumes/__openmd_nonexistent_vol__/note.md";
+        let local_path = "/tmp/note.md";
+
+        #[cfg(target_os = "macos")]
+        {
+            assert!(is_path_on_unmounted_volume(Path::new(missing_vol_path)));
+            assert!(!is_path_on_unmounted_volume(Path::new(local_path)));
+
+            let dir = tempdir().unwrap();
+            let store = HistoryStore::open(dir.path().join("history.db")).unwrap();
+            store
+                .record_snapshot_at(missing_vol_path, "external note", "manual", 1_000)
+                .unwrap()
+                .unwrap();
+            assert!(store.list_deleted_files().unwrap().is_empty());
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert!(!is_path_on_unmounted_volume(Path::new(missing_vol_path)));
+            assert!(!is_path_on_unmounted_volume(Path::new(local_path)));
+        }
     }
 }

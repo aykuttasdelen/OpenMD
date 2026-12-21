@@ -1,10 +1,11 @@
 use crate::commands::fs_ops::{resolve_available_path, validate_single_component};
 use crate::commands::image_ops::{allow_asset_dir, register_asset_search_dir};
 use crate::history_store::{
-    DeletedFileSummary, DiffResult, HistorySettings, HistoryStats, HistoryStore, SnapshotSummary,
-    MAX_SNAPSHOT_BYTES,
+    DeletedFileSummary, DiffResult, HistorySettings, HistoryStats, HistoryStore,
+    SessionDraftRecord, SnapshotSummary, MAX_SNAPSHOT_BYTES,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, State};
@@ -400,6 +401,53 @@ pub async fn history_clear_all(state: State<'_, HistoryState>) -> Result<bool, S
 pub async fn history_get_stats(state: State<'_, HistoryState>) -> Result<HistoryStats, String> {
     let store = state.store()?;
     run_blocking_store(store, |s| s.get_stats()).await
+}
+
+/// Loads persisted session draft tabs ordered by `sort_order`.
+#[tauri::command]
+pub async fn session_load_drafts(
+    state: State<'_, HistoryState>,
+) -> Result<Vec<SessionDraftRecord>, String> {
+    let store = state.store()?;
+    run_blocking_store(store, |s| s.load_session_drafts()).await
+}
+
+/// Atomically replaces all stored session draft tabs in a single transaction.
+#[tauri::command]
+pub async fn session_save_drafts(
+    state: State<'_, HistoryState>,
+    drafts: Vec<SessionDraftRecord>,
+) -> Result<bool, String> {
+    let store = state.store()?;
+    run_blocking_store(store, move |s| {
+        s.save_session_drafts(&drafts)?;
+        Ok(true)
+    })
+    .await
+}
+
+/// Returns all persisted application preferences.
+#[tauri::command]
+pub async fn session_get_prefs(
+    state: State<'_, HistoryState>,
+) -> Result<HashMap<String, String>, String> {
+    let store = state.store()?;
+    run_blocking_store(store, |s| s.get_app_prefs()).await
+}
+
+/// Persists a single application preference key/value pair.
+#[tauri::command]
+pub async fn session_set_pref(
+    state: State<'_, HistoryState>,
+    key: String,
+    value: String,
+) -> Result<bool, String> {
+    let store = state.store()?;
+    run_blocking_store(store, move |s| {
+        s.set_app_pref(&key, &value)?;
+        Ok(true)
+    })
+    .await
 }
 
 #[cfg(test)]

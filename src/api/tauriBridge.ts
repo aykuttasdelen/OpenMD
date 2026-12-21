@@ -15,6 +15,7 @@ import {
   DiffResult,
   HistoryStats,
   RecoverFileResult,
+  SessionDraftRecord,
 } from '../types/electron';
 import { escapeHtml } from '../utils/markdownUtils';
 
@@ -396,6 +397,22 @@ export const tauriAPI = {
 
   historyGetStats: async (): Promise<HistoryStats> => {
     return invoke<HistoryStats>('history_get_stats');
+  },
+
+  sessionLoadDrafts: async (): Promise<SessionDraftRecord[]> => {
+    return invoke<SessionDraftRecord[]>('session_load_drafts');
+  },
+
+  sessionSaveDrafts: async (drafts: SessionDraftRecord[]): Promise<boolean> => {
+    return invoke<boolean>('session_save_drafts', { drafts });
+  },
+
+  sessionGetPrefs: async (): Promise<Record<string, string>> => {
+    return invoke<Record<string, string>>('session_get_prefs');
+  },
+
+  sessionSetPref: async (key: string, value: string): Promise<boolean> => {
+    return invoke<boolean>('session_set_pref', { key, value });
   },
 };
 

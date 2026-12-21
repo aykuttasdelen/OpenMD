@@ -117,6 +117,17 @@ export interface RecoverFileResult {
   content: string;
 }
 
+export interface SessionDraftRecord {
+  tabId: string;
+  title: string;
+  filePath: string | null;
+  content: string;
+  savedContent: string;
+  isModified: boolean;
+  sortOrder: number;
+  updatedAt: number;
+}
+
 export interface AppDiagnostics {
   historyAvailable: boolean;
   logFilePath: string | null;
@@ -175,6 +186,10 @@ export interface ElectronAPI {
   historyDeleteFileHistory: (fileId: number) => Promise<boolean>;
   historyClearAll: () => Promise<boolean>;
   historyGetStats: () => Promise<HistoryStats>;
+  sessionLoadDrafts: () => Promise<SessionDraftRecord[]>;
+  sessionSaveDrafts: (drafts: SessionDraftRecord[]) => Promise<boolean>;
+  sessionGetPrefs: () => Promise<Record<string, string>>;
+  sessionSetPref: (key: string, value: string) => Promise<boolean>;
 }
 
 declare global {
