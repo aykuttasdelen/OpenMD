@@ -211,6 +211,17 @@ export function buildOpenmdAssetUrl(src: string, searchDirs?: string): string {
   return `openmd-asset://localhost/image?${params.join('&')}`;
 }
 
+const RAW_OPENMD_ASSET_URL_RE =
+  /^(?:openmd-asset:|https?:\/\/openmd-asset\.localhost(?:[/:?#]|$))/i;
+
+/**
+ * Detects raw openmd-asset:// or http(s)://openmd-asset.localhost URLs authored in Markdown.
+ */
+export function isRawOpenmdAssetUrl(src: string): boolean {
+  if (!src) return false;
+  return RAW_OPENMD_ASSET_URL_RE.test(src.trim());
+}
+
 /**
  * Resolves a preview image src: preserves safe http(s), data:, and blob: URLs,
  * blocks raw openmd-asset:// / openmd-asset.localhost URLs authored in Markdown,
@@ -222,14 +233,8 @@ export function resolvePreviewImageSrc(
   searchDirs?: string,
   isTauriEnv?: boolean
 ): string {
-  if (!src) return '';
+  if (!src || isRawOpenmdAssetUrl(src)) return '';
   const trimmed = src.trim();
-  if (
-    /^openmd-asset:/i.test(trimmed) ||
-    /^https?:\/\/openmd-asset\.localhost(?:[/:?#]|$)/i.test(trimmed)
-  ) {
-    return '';
-  }
   if (/^(https?:\/\/|data:|blob:)/i.test(trimmed)) {
     return src;
   }

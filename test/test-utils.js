@@ -928,13 +928,15 @@ console.log('✓ Offline fonts & lazy Mermaid/KaTeX source guards test passed');
 
 // Test 24: Mode-independent offline export renderer (Node, no DOM)
 const exportedHtml = await renderMarkdownForExport(
-  '# Title\n\n> [!NOTE]\n> Hello\n\nInline $E = mc^2$\n\n[Bad](javascript:alert(1))'
+  '# Title\n\n> [!NOTE]\n> Hello\n\nInline $E = mc^2$\n\n[Bad](javascript:alert(1))\n\n![x](openmd-asset://localhost/image?src=secret.png)\n\n![x](https://openmd-asset.localhost/image?src=secret.png)'
 );
 assert(exportedHtml.includes('<h1>Title</h1>'), 'Export renderer must render h1 heading');
 assert(exportedHtml.includes('callout-note'), 'Export renderer must render callout-note div');
 assert(exportedHtml.includes('class="katex"'), 'Export renderer must render KaTeX markup');
 assert(!exportedHtml.includes('<pre># Title'), 'Export renderer must not fall back to escaped <pre> markdown');
 assert(!/javascript:/i.test(exportedHtml), 'Export renderer must strip javascript: URLs');
+assert(!/openmd-asset:/i.test(exportedHtml), 'Export renderer must strip raw openmd-asset: image URLs');
+assert(!/openmd-asset\.localhost/i.test(exportedHtml), 'Export renderer must strip openmd-asset.localhost image URLs');
 
 const exportedWithExtras = await renderMarkdownForExport(
   '![Local](assets/pic.png)\n\n```mermaid\ngraph TD;\nA-->B;\n```',

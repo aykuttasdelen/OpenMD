@@ -6,7 +6,12 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import rehypeHighlight from 'rehype-highlight';
-import { escapeHtml, getExternalLinkHref, sanitizeMarkdownUrl } from './markdownUtils.ts';
+import {
+  escapeHtml,
+  getExternalLinkHref,
+  isRawOpenmdAssetUrl,
+  sanitizeMarkdownUrl,
+} from './markdownUtils.ts';
 
 export type CalloutType = 'NOTE' | 'TIP' | 'IMPORTANT' | 'WARNING' | 'CAUTION';
 
@@ -34,7 +39,7 @@ const DEFAULT_CALLOUT_LABELS: Record<CalloutType, string> = {
   CAUTION: 'Caution',
 };
 
-const EXTERNAL_OR_NON_LOCAL_IMAGE_RE = /^(?:https?:|data:|blob:|openmd-asset:|\/\/)/i;
+const EXTERNAL_OR_NON_LOCAL_IMAGE_RE = /^(?:https?:|data:|blob:|\/\/)/i;
 const SAFE_INLINED_DATA_IMAGE_RE =
   /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|svg\+xml);base64,/i;
 const MERMAID_PLACEHOLDER_RE = /<div class="mermaid-wrapper" data-openmd-mermaid-idx="(\d+)"><\/div>/g;
@@ -217,7 +222,7 @@ export async function renderMarkdownForExport(
     },
 
     img({ node: _node, src, alt, ...props }) {
-      if (!src) {
+      if (!src || isRawOpenmdAssetUrl(src)) {
         return null;
       }
       if (shouldInlineImages && !EXTERNAL_OR_NON_LOCAL_IMAGE_RE.test(src.trim())) {
