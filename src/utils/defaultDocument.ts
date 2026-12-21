@@ -3,7 +3,7 @@ export const DEFAULT_WELCOME_MARKDOWN = `# Hoş Geldiniz! 🚀 OpenMD Markdown E
 **OpenMD**, macOS için tasarlanmış modern, hızlı ve estetik bir açık kaynak Markdown editörüdür. Kod yazarken, not tutarken veya dokümantasyon hazırlarken en akıcı deneyimi sunar.
 
 > [!NOTE]
-> OpenMD, macOS Human Interface Guidelines (HIG) ilkelerine göre tasarlanmıştır. \`Cmd+K\` tuşlarına basarak **Komut Paleti**'ne dilediğiniz an erişebilirsiniz.
+> OpenMD, macOS Human Interface Guidelines (HIG) ilkelerine göre tasarlanmıştır. \`Cmd+P\` tuşlarına basarak **Komut Paleti**'ne dilediğiniz an erişebilirsiniz.
 
 ---
 
@@ -17,7 +17,7 @@ export const DEFAULT_WELCOME_MARKDOWN = `# Hoş Geldiniz! 🚀 OpenMD Markdown E
 | **Kaydet** | \`Cmd + S\` | Mevcut belgeyi diske kaydeder |
 | **Kenar Çubuğu** | \`Cmd + \\\` | Dosya gezgini ve başlık ağacını açar/kapatır |
 | **Görünüm Modları** | \`Cmd + 1 / 2 / 3\` | Sadece Editör / Bölünmüş / Önizleme |
-| **Komut Paleti** | \`Cmd + K\` | Hızlı eylem arama penceresi |
+| **Komut Paleti** | \`Cmd + P\` | Hızlı eylem arama penceresi |
 | **Dışa Aktar** | \`HTML / PDF\` | Tek tıkla stilize dışa aktarma |
 
 ---

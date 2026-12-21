@@ -140,12 +140,13 @@ pub fn scan_dir_recursive(
 
 #[tauri::command]
 pub async fn read_file(app: tauri::AppHandle, file_path: String) -> Result<String, String> {
-    let path = Path::new(&file_path);
-    crate::commands::image_ops::register_asset_search_dir(path);
-    crate::commands::image_ops::allow_asset_dir(&app, path);
-    tokio::fs::read_to_string(&file_path)
+    let content = tokio::fs::read_to_string(&file_path)
         .await
-        .map_err(|e| format!("Dosya okunamadı: {}", e))
+        .map_err(|e| format!("Dosya okunamadı: {}", e))?;
+    let path = Path::new(&file_path);
+    crate::commands::image_ops::register_asset_file_parent(path);
+    crate::commands::image_ops::allow_asset_file_parent(&app, path);
+    Ok(content)
 }
 
 /// Atomically writes `data` to `path` via a sibling temporary file, fsync, and rename.
@@ -276,10 +277,11 @@ pub async fn write_file(
     content: String,
     save_source: Option<String>,
 ) -> Result<bool, String> {
+    let written = write_file_inner(history.0.clone(), file_path.clone(), content, save_source).await?;
     let path = Path::new(&file_path);
-    crate::commands::image_ops::register_asset_search_dir(path);
-    crate::commands::image_ops::allow_asset_dir(&app, path);
-    write_file_inner(history.0.clone(), file_path, content, save_source).await
+    crate::commands::image_ops::register_asset_file_parent(path);
+    crate::commands::image_ops::allow_asset_file_parent(&app, path);
+    Ok(written)
 }
 
 #[tauri::command]

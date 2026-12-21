@@ -99,11 +99,36 @@ pub async fn save_image(
 use std::sync::{Mutex, OnceLock};
 use tauri::Manager;
 
+pub const MAX_REGISTERED_ASSET_DIRS: usize = 32;
+
 static REGISTERED_ASSET_DIRS: OnceLock<Mutex<Vec<PathBuf>>> = OnceLock::new();
+
+fn file_parent_dir(file_path: &Path) -> Option<PathBuf> {
+    file_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+}
+
+fn push_registered_asset_dir(clean_dir: PathBuf) {
+    if clean_dir.as_os_str().is_empty() {
+        return;
+    }
+    let mutex = REGISTERED_ASSET_DIRS.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(mut list) = mutex.lock() {
+        if let Some(pos) = list.iter().position(|p| p == &clean_dir) {
+            list.remove(pos);
+        }
+        list.insert(0, clean_dir);
+        if list.len() > MAX_REGISTERED_ASSET_DIRS {
+            list.pop();
+        }
+    }
+}
 
 pub fn allow_asset_dir(app: &tauri::AppHandle, path: &Path) {
     let dir_to_allow = if path.is_file() {
-        path.parent().map(|p| p.to_path_buf())
+        file_parent_dir(path)
     } else {
         Some(path.to_path_buf())
     };
@@ -114,27 +139,26 @@ pub fn allow_asset_dir(app: &tauri::AppHandle, path: &Path) {
     }
 }
 
+pub fn allow_asset_file_parent(app: &tauri::AppHandle, file_path: &Path) {
+    if let Some(dir) = file_parent_dir(file_path) {
+        let _ = app.asset_protocol_scope().allow_directory(dir, true);
+    }
+}
+
 pub fn register_asset_search_dir(dir: &Path) {
     let dir_to_add = if dir.is_file() {
-        dir.parent().map(|p| p.to_path_buf())
+        file_parent_dir(dir)
     } else {
         Some(dir.to_path_buf())
     };
-    let Some(clean_dir) = dir_to_add else {
-        return;
-    };
-    if clean_dir.as_os_str().is_empty() {
-        return;
+    if let Some(clean_dir) = dir_to_add {
+        push_registered_asset_dir(clean_dir);
     }
-    let mutex = REGISTERED_ASSET_DIRS.get_or_init(|| Mutex::new(Vec::new()));
-    if let Ok(mut list) = mutex.lock() {
-        if let Some(pos) = list.iter().position(|p| p == &clean_dir) {
-            list.remove(pos);
-        }
-        list.insert(0, clean_dir);
-        if list.len() > 32 {
-            list.pop();
-        }
+}
+
+pub fn register_asset_file_parent(file_path: &Path) {
+    if let Some(clean_dir) = file_parent_dir(file_path) {
+        push_registered_asset_dir(clean_dir);
     }
 }
 
@@ -409,7 +433,7 @@ pub fn resolve_image_bytes(
     base_dir: Option<String>,
     fallback_dirs: Vec<PathBuf>,
 ) -> Result<(Vec<u8>, &'static str), ImageResolveError> {
-    resolve_image_bytes_inner(file_path, base_dir, fallback_dirs, false)
+    resolve_image_bytes_inner(file_path, base_dir, fallback_dirs, true)
 }
 
 fn resolve_image_bytes_inner(
@@ -791,4 +815,62 @@ pub async fn read_image_base64(
 ) -> Result<String, String> {
     let fallback_dirs = collect_fallback_dirs(&app);
     resolve_and_read_image_base64(file_path, base_dir, fallback_dirs).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn test_resolve_and_read_image_base64_rejects_outside_allowed_roots() {
+        let allowed_dir = tempdir().unwrap();
+        let outside_dir = tempdir().unwrap();
+        let outside_png = outside_dir.path().join("secret.png");
+        fs::write(&outside_png, b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR").unwrap();
+
+        let abs_res = resolve_and_read_image_base64(
+            outside_png.to_string_lossy().to_string(),
+            None,
+            vec![allowed_dir.path().to_path_buf()],
+        )
+        .await;
+        assert!(
+            abs_res.is_err(),
+            "resolve_and_read_image_base64 must reject absolute path outside allowed roots"
+        );
+
+        let base_res = resolve_and_read_image_base64(
+            "secret.png".to_string(),
+            Some(outside_dir.path().to_string_lossy().to_string()),
+            vec![allowed_dir.path().to_path_buf()],
+        )
+        .await;
+        assert!(
+            base_res.is_err(),
+            "resolve_and_read_image_base64 must reject base_dir outside allowed roots"
+        );
+    }
+
+    #[test]
+    fn test_register_asset_file_parent_nonexistent_file() {
+        let dir = tempdir().unwrap();
+        let sub_dir = dir.path().join("sub");
+        let new_doc = sub_dir.join("new_doc.md");
+        assert!(!new_doc.exists());
+
+        register_asset_file_parent(&new_doc);
+        let registered = get_registered_asset_dirs();
+        assert!(
+            registered.contains(&sub_dir),
+            "expected parent dir {} to be registered",
+            sub_dir.display()
+        );
+        assert!(
+            !registered.contains(&new_doc),
+            "non-existent file path {} must never be registered as a directory root",
+            new_doc.display()
+        );
+    }
 }

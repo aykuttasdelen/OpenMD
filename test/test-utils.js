@@ -891,6 +891,8 @@ assert.strictEqual(getExternalLinkHref('vbscript:msgbox(1)'), null);
 assert.strictEqual(getExternalLinkHref('data:text/html,<script>alert(1)</script>'), null);
 assert.strictEqual(getExternalLinkHref('data:image/png;base64,abc123=='), null);
 assert.strictEqual(getExternalLinkHref('openmd-asset://localhost/image?src=a.png'), null);
+assert.strictEqual(getExternalLinkHref('mailto:a@b.com\r\nbcc=evil@example.com'), null);
+assert.strictEqual(getExternalLinkHref('https://example.com\t/path'), null);
 assert.strictEqual(getExternalLinkHref(undefined), null);
 assert.strictEqual(getExternalLinkHref(''), null);
 console.log('✓ sanitizeMarkdownUrl and getExternalLinkHref test passed');
@@ -1157,6 +1159,8 @@ for (const key of requiredTask8Keys) {
 
 assert(translations.tr['titlebar.commandPalette'].includes('Cmd+P'), 'TR titlebar.commandPalette must reference Cmd+P');
 assert(translations.en['titlebar.commandPalette'].includes('Cmd+P'), 'EN titlebar.commandPalette must reference Cmd+P');
+assert(translations.tr['titlebar.export'].includes('(Cmd+E)'), 'TR titlebar.export must include (Cmd+E)');
+assert(translations.en['titlebar.export'].includes('(Cmd+E)'), 'EN titlebar.export must include (Cmd+E)');
 assert(translations.tr['format.link'].includes('Cmd+K'), 'TR format.link must reference Cmd+K');
 assert(translations.en['format.link'].includes('Cmd+K'), 'EN format.link must reference Cmd+K');
 
@@ -1198,6 +1202,10 @@ assert(readmeSource.includes('| `Cmd + P` | Command Palette |'), 'README.md must
 assert(readmeSource.includes('| `Cmd + K` | Insert Hyperlink |'), 'README.md must document Cmd + K for Insert Hyperlink');
 assert(readmeSource.includes('| `Cmd + E` | Export Document (HTML / PDF) |'), 'README.md must document Cmd + E for Export Document');
 assert(readmeSource.includes('`Cmd + Shift + H`'), 'README.md must document Cmd + Shift + H for Version History');
+
+const defaultDocSource = await fs.readFile(path.resolve('src/utils/defaultDocument.ts'), 'utf-8');
+assert(defaultDocSource.includes('Cmd+P') && defaultDocSource.includes('Cmd + P'), 'defaultDocument.ts must document Cmd+P / Cmd + P for Command Palette');
+assert(!/Cmd\s*\+\s*K/i.test(defaultDocSource), 'defaultDocument.ts must not mention Cmd+K for Command Palette');
 console.log('✓ Task 8 shortcut consistency and i18n cleanup test passed');
 
 // Test 28: Task 9 Bundle Budget & Offline Asset Verification Script

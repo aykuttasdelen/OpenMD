@@ -372,17 +372,21 @@ mod tests {
         assert_eq!(fs::metadata(&file_path).unwrap().len(), 70);
 
         // Test resolve_and_read_image_base64 with relative path and base_dir
-        let read_res =
-            image_ops::resolve_and_read_image_base64(res.clone(), Some(base.clone()), vec![])
-                .await
-                .unwrap();
+        let allowed_fallbacks = vec![dir.path().to_path_buf()];
+        let read_res = image_ops::resolve_and_read_image_base64(
+            res.clone(),
+            Some(base.clone()),
+            allowed_fallbacks.clone(),
+        )
+        .await
+        .unwrap();
         assert!(read_res.starts_with("data:image/png;base64,"));
 
         // Test resolve_and_read_image_base64 with absolute path
         let abs_read = image_ops::resolve_and_read_image_base64(
             file_path.to_str().unwrap().to_string(),
             None,
-            vec![],
+            allowed_fallbacks.clone(),
         )
         .await
         .unwrap();
@@ -399,7 +403,7 @@ mod tests {
         let tr_res = image_ops::resolve_and_read_image_base64(
             encoded_tr.to_string(),
             Some(base.clone()),
-            vec![],
+            allowed_fallbacks.clone(),
         )
         .await
         .unwrap();
@@ -410,7 +414,7 @@ mod tests {
         let flat_res = image_ops::resolve_and_read_image_base64(
             flat_req.to_string(),
             None,
-            vec![dir.path().to_path_buf()],
+            allowed_fallbacks.clone(),
         )
         .await
         .unwrap();
@@ -420,8 +424,8 @@ mod tests {
         let punct_req = "assets/Türkçe - Belge (Örneği)/Türkçe - Belge (Örneği)-p1-1.png";
         let punct_res = image_ops::resolve_and_read_image_base64(
             punct_req.to_string(),
-            Some(format!("/nonexistent/dir\n{}", base)),
-            vec![],
+            Some(format!("{}/nonexistent\n{}", base, base)),
+            allowed_fallbacks,
         )
         .await
         .unwrap();
@@ -564,7 +568,7 @@ mod tests {
         let data_url = image_ops::resolve_and_read_image_base64(
             "ok.png".to_string(),
             Some(base),
-            vec![],
+            vec![dir.path().to_path_buf()],
         )
         .await
         .unwrap();

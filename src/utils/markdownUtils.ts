@@ -281,12 +281,14 @@ export function sanitizeMarkdownUrl(url: string): string {
   return '';
 }
 
+const ASCII_CONTROL_RE = /[\u0000-\u001f\u007f]/;
+
 /**
  * Returns a sanitized external URL only for http:, https:, or mailto: links.
- * Returns null for anchors, relative paths, and blocked or non-external schemes.
+ * Returns null for anchors, relative paths, ASCII control chars, and blocked or non-external schemes.
  */
 export function getExternalLinkHref(href: string | undefined): string | null {
-  if (!href) return null;
+  if (!href || ASCII_CONTROL_RE.test(href)) return null;
   const sanitized = sanitizeMarkdownUrl(href);
   if (!sanitized) return null;
 

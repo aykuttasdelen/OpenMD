@@ -1,11 +1,13 @@
 use crate::commands::fs_ops::{resolve_available_path, validate_single_component};
-use crate::commands::image_ops::{allow_asset_dir, register_asset_search_dir};
+use crate::commands::image_ops::{
+    allow_asset_file_parent, register_asset_file_parent, MAX_REGISTERED_ASSET_DIRS,
+};
 use crate::history_store::{
     DeletedFileSummary, DiffResult, HistorySettings, HistoryStats, HistoryStore,
     SessionDraftRecord, SnapshotSummary, MAX_SNAPSHOT_BYTES,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, State};
@@ -340,8 +342,8 @@ pub async fn history_restore_snapshot(
     let restored =
         restore_snapshot_inner(store, file_path.clone(), snapshot_id, current_content).await?;
     let path = Path::new(&file_path);
-    register_asset_search_dir(path);
-    allow_asset_dir(&app, path);
+    register_asset_file_parent(path);
+    allow_asset_file_parent(&app, path);
     Ok(restored)
 }
 
@@ -366,8 +368,8 @@ pub async fn history_recover_file(
     let store = state.store()?;
     let result = recover_file_inner(store, file_id, snapshot_id, target_dir).await?;
     let path = Path::new(&result.file_path);
-    register_asset_search_dir(path);
-    allow_asset_dir(&app, path);
+    register_asset_file_parent(path);
+    allow_asset_file_parent(&app, path);
     Ok(result)
 }
 
@@ -403,13 +405,49 @@ pub async fn history_get_stats(state: State<'_, HistoryState>) -> Result<History
     run_blocking_store(store, |s| s.get_stats()).await
 }
 
-/// Loads persisted session draft tabs ordered by `sort_order`.
+fn collect_restored_draft_file_paths(drafts: &[SessionDraftRecord]) -> Vec<PathBuf> {
+    let mut seen_parents = HashSet::new();
+    let mut paths = Vec::new();
+
+    for draft in drafts {
+        let Some(ref raw_path) = draft.file_path else {
+            continue;
+        };
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let path = Path::new(trimmed);
+        if crate::history_store::is_path_on_unmounted_volume(path) {
+            continue;
+        }
+        let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
+            continue;
+        };
+        if seen_parents.insert(parent.to_path_buf()) {
+            paths.push(path.to_path_buf());
+            if seen_parents.len() >= MAX_REGISTERED_ASSET_DIRS {
+                break;
+            }
+        }
+    }
+
+    paths
+}
+
+/// Loads persisted session draft tabs ordered by `sort_order` and authorizes their parent directories for assets.
 #[tauri::command]
 pub async fn session_load_drafts(
+    app: AppHandle,
     state: State<'_, HistoryState>,
 ) -> Result<Vec<SessionDraftRecord>, String> {
     let store = state.store()?;
-    run_blocking_store(store, |s| s.load_session_drafts()).await
+    let drafts = run_blocking_store(store, |s| s.load_session_drafts()).await?;
+    for path in collect_restored_draft_file_paths(&drafts) {
+        register_asset_file_parent(&path);
+        allow_asset_file_parent(&app, &path);
+    }
+    Ok(drafts)
 }
 
 /// Atomically replaces all stored session draft tabs in a single transaction.
@@ -680,5 +718,48 @@ mod tests {
         assert!(res.is_err());
         assert!(!dir.path().join("escape.md").exists());
         assert!(!target_dir.join("escape.md").exists());
+    }
+
+    #[test]
+    fn test_collect_restored_draft_file_paths_filters_dedups_and_caps() {
+        let make_draft = |tab_id: &str, file_path: Option<&str>| SessionDraftRecord {
+            tab_id: tab_id.to_string(),
+            title: "Doc.md".to_string(),
+            file_path: file_path.map(str::to_string),
+            content: String::new(),
+            saved_content: String::new(),
+            is_modified: false,
+            sort_order: 0,
+            updated_at: 0,
+        };
+
+        let mut drafts = vec![
+            make_draft("none", None),
+            make_draft("empty", Some("")),
+            make_draft("ws", Some("   ")),
+            make_draft("bare", Some("orphan.md")),
+            make_draft("a1", Some("/tmp/openmd-a/one.md")),
+            make_draft("a2", Some("/tmp/openmd-a/two.md")),
+        ];
+        #[cfg(target_os = "macos")]
+        drafts.push(make_draft(
+            "unmounted",
+            Some("/Volumes/__OpenMD_Missing_Test_Vol__/doc.md"),
+        ));
+
+        for i in 0..40 {
+            drafts.push(make_draft(
+                &format!("d{i}"),
+                Some(&format!("/tmp/openmd-dir-{i}/doc.md")),
+            ));
+        }
+
+        let collected = collect_restored_draft_file_paths(&drafts);
+        assert_eq!(collected.len(), MAX_REGISTERED_ASSET_DIRS);
+        assert_eq!(collected[0], PathBuf::from("/tmp/openmd-a/one.md"));
+        assert!(!collected.contains(&PathBuf::from("/tmp/openmd-a/two.md")));
+        assert!(!collected.contains(&PathBuf::from("orphan.md")));
+        #[cfg(target_os = "macos")]
+        assert!(!collected.contains(&PathBuf::from("/Volumes/__OpenMD_Missing_Test_Vol__/doc.md")));
     }
 }

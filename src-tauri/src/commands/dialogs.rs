@@ -15,7 +15,7 @@ pub async fn open_file_dialog() -> Result<Option<OpenFileResult>, String> {
     match handle {
         Some(file) => {
             let path = file.path().to_path_buf();
-            crate::commands::image_ops::register_asset_search_dir(&path);
+            crate::commands::image_ops::register_asset_file_parent(&path);
             let content = tokio::fs::read_to_string(&path)
                 .await
                 .map_err(|e| format!("Dosya okunamadı: {}", e))?;
@@ -44,7 +44,7 @@ pub async fn open_pdf_dialog() -> Result<Option<String>, String> {
     let handle = dialog.pick_file().await;
     match handle {
         Some(file) => {
-            crate::commands::image_ops::register_asset_search_dir(file.path());
+            crate::commands::image_ops::register_asset_file_parent(file.path());
             Ok(Some(file.path().to_string_lossy().to_string()))
         }
         None => Ok(None),
@@ -53,6 +53,7 @@ pub async fn open_pdf_dialog() -> Result<Option<String>, String> {
 
 #[tauri::command]
 pub async fn save_file_dialog(
+    app: tauri::AppHandle,
     history: State<'_, HistoryState>,
     default_name: Option<String>,
     default_dir: Option<String>,
@@ -74,11 +75,12 @@ pub async fn save_file_dialog(
     match handle {
         Some(file) => {
             let path = file.path().to_path_buf();
-            crate::commands::image_ops::register_asset_search_dir(&path);
             if let Some(text) = content {
                 write_path_with_history(history.0.clone(), &path, text, "manual".to_string())
                     .await?;
             }
+            crate::commands::image_ops::register_asset_file_parent(&path);
+            crate::commands::image_ops::allow_asset_file_parent(&app, &path);
             Ok(Some(path.to_string_lossy().to_string()))
         }
         None => Ok(None),
