@@ -1200,6 +1200,155 @@ assert(readmeSource.includes('| `Cmd + E` | Export Document (HTML / PDF) |'), 'R
 assert(readmeSource.includes('`Cmd + Shift + H`'), 'README.md must document Cmd + Shift + H for Version History');
 console.log('✓ Task 8 shortcut consistency and i18n cleanup test passed');
 
+// Test 28: Task 9 Bundle Budget & Offline Asset Verification Script
+{
+  const pkgJson = JSON.parse(await fs.readFile(path.resolve('package.json'), 'utf-8'));
+  assert.strictEqual(
+    pkgJson.scripts?.['check:bundle'],
+    'node scripts/check-bundle-budget.mjs',
+    'package.json must define "check:bundle": "node scripts/check-bundle-budget.mjs"'
+  );
+
+  const { checkBundleBudget } = await import('../scripts/check-bundle-budget.mjs');
+  const crypto = await import('node:crypto');
+
+  const makeDistFixture = async (opts = {}) => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openmd-bundle-test-'));
+    const assetsDir = path.join(tmpDir, 'assets');
+    await fs.mkdir(assetsDir, { recursive: true });
+
+    const entryName = opts.entryName ?? 'index-ABC123.js';
+    const mermaidName = opts.mermaidName ?? 'mermaid-DEF456.js';
+    const katexName = opts.katexName ?? 'katex-GHI789.js';
+    const codemirrorName = opts.codemirrorName ?? 'codemirror-JKL012.js';
+    const highlightName = opts.highlightName ?? 'highlight-MNO345.js';
+
+    const extraPreloads = opts.extraPreloads ?? '';
+    const htmlExtra = opts.htmlExtra ?? '';
+    const indexHtml = `<!DOCTYPE html>
+<html>
+  <head>
+    ${htmlExtra}
+    <script type="module" crossorigin src="/assets/${entryName}"></script>
+    <link rel="modulepreload" crossorigin href="/assets/${highlightName}">
+    <link rel="modulepreload" crossorigin href="/assets/${codemirrorName}">
+    ${extraPreloads}
+  </head>
+  <body><div id="root"></div></body>
+</html>`;
+
+    const entryJs =
+      opts.entryJs ??
+      `import{a}from"./${highlightName}";import{b}from"./${codemirrorName}";const m=()=>import("./${mermaidName}");const k=()=>import("./${katexName}");console.log(a,b,m,k);`;
+
+    await fs.writeFile(path.join(tmpDir, 'index.html'), indexHtml, 'utf-8');
+    await fs.writeFile(path.join(assetsDir, entryName), entryJs, opts.entryEncoding ?? 'utf-8');
+    if (opts.includeMermaid !== false) {
+      await fs.writeFile(path.join(assetsDir, mermaidName), 'export const mermaid = 1;', 'utf-8');
+    }
+    if (opts.includeKatex !== false) {
+      await fs.writeFile(path.join(assetsDir, katexName), 'export const katex = 1;', 'utf-8');
+    }
+    await fs.writeFile(path.join(assetsDir, codemirrorName), 'export const b = 2;', 'utf-8');
+    await fs.writeFile(path.join(assetsDir, highlightName), 'export const a = 1;', 'utf-8');
+
+    return tmpDir;
+  };
+
+  // 1. Valid fixture passes
+  const validDir = await makeDistFixture();
+  try {
+    const res = checkBundleBudget({ distDir: validDir, silent: true });
+    assert.strictEqual(res.ok, true, `Valid bundle fixture should pass, got errors: ${res.errors.join('; ')}`);
+    assert.strictEqual(res.entry.file, 'index-ABC123.js');
+    assert.strictEqual(res.chunks.mermaid.file, 'mermaid-DEF456.js');
+    assert.strictEqual(res.chunks.katex.file, 'katex-GHI789.js');
+  } finally {
+    await fs.rm(validDir, { recursive: true, force: true });
+  }
+
+  // 2. Forbidden CDN reference in index.html fails
+  const cdnHtmlDir = await makeDistFixture({
+    htmlExtra: '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter">'
+  });
+  try {
+    const res = checkBundleBudget({ distDir: cdnHtmlDir, silent: true });
+    assert.strictEqual(res.ok, false, 'fonts.googleapis.com in index.html must fail');
+    assert(res.errors.some((e) => e.includes('fonts.googleapis.com')));
+  } finally {
+    await fs.rm(cdnHtmlDir, { recursive: true, force: true });
+  }
+
+  // 3. Forbidden CDN reference in entry JS fails
+  const cdnJsDir = await makeDistFixture({
+    entryJs: 'const url="https://cdn.jsdelivr.net/npm/katex/dist/katex.min.css";console.log(url);'
+  });
+  try {
+    const res = checkBundleBudget({ distDir: cdnJsDir, silent: true });
+    assert.strictEqual(res.ok, false, 'cdn.jsdelivr.net in entry JS must fail');
+    assert(res.errors.some((e) => e.includes('cdn.jsdelivr.net')));
+  } finally {
+    await fs.rm(cdnJsDir, { recursive: true, force: true });
+  }
+
+  // 4. Missing mermaid or katex chunk fails
+  const missingMermaidDir = await makeDistFixture({ includeMermaid: false });
+  try {
+    const res = checkBundleBudget({ distDir: missingMermaidDir, silent: true });
+    assert.strictEqual(res.ok, false, 'Missing mermaid chunk must fail');
+    assert(res.errors.some((e) => e.toLowerCase().includes('mermaid')));
+  } finally {
+    await fs.rm(missingMermaidDir, { recursive: true, force: true });
+  }
+
+  const missingKatexDir = await makeDistFixture({ includeKatex: false });
+  try {
+    const res = checkBundleBudget({ distDir: missingKatexDir, silent: true });
+    assert.strictEqual(res.ok, false, 'Missing katex chunk must fail');
+    assert(res.errors.some((e) => e.toLowerCase().includes('katex')));
+  } finally {
+    await fs.rm(missingKatexDir, { recursive: true, force: true });
+  }
+
+  // 5. Static import of mermaid or katex in entry JS fails
+  const staticImportDir = await makeDistFixture({
+    entryJs: 'import{mermaid as m}from"./mermaid-DEF456.js";console.log(m);'
+  });
+  try {
+    const res = checkBundleBudget({ distDir: staticImportDir, silent: true });
+    assert.strictEqual(res.ok, false, 'Static import of mermaid chunk in entry JS must fail');
+    assert(res.errors.some((e) => e.includes('mermaid-DEF456.js')));
+  } finally {
+    await fs.rm(staticImportDir, { recursive: true, force: true });
+  }
+
+  // 6. modulepreload of katex or mermaid in index.html fails
+  const preloadDir = await makeDistFixture({
+    extraPreloads: '<link rel="modulepreload" crossorigin href="/assets/katex-GHI789.js">'
+  });
+  try {
+    const res = checkBundleBudget({ distDir: preloadDir, silent: true });
+    assert.strictEqual(res.ok, false, 'modulepreload of katex chunk in index.html must fail');
+    assert(res.errors.some((e) => e.includes('modulepreload') && e.includes('katex')));
+  } finally {
+    await fs.rm(preloadDir, { recursive: true, force: true });
+  }
+
+  // 7. Entry JS gzip size exceeding 220 KB fails
+  const oversizedDir = await makeDistFixture({
+    entryJs: crypto.randomBytes(240 * 1024)
+  });
+  try {
+    const res = checkBundleBudget({ distDir: oversizedDir, silent: true });
+    assert.strictEqual(res.ok, false, 'Entry JS > 220 KB gzip must fail');
+    assert(res.errors.some((e) => e.includes('220')));
+  } finally {
+    await fs.rm(oversizedDir, { recursive: true, force: true });
+  }
+
+  console.log('✓ Task 9 bundle budget and offline asset verification test passed');
+}
+
 console.log('\nAll automated tests passed successfully! 🎉');
 
 

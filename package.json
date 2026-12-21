@@ -15,7 +15,8 @@
     "dev:tauri": "tauri dev",
     "build:tauri": "tauri build",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types test/test-utils.js"
+    "test": "node --experimental-strip-types test/test-utils.js",
+    "check:bundle": "node scripts/check-bundle-budget.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.18.6",
