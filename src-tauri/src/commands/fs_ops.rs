@@ -33,33 +33,48 @@ pub(crate) fn validate_single_component(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn scan_dir_recursive(
+fn is_ignored_entry_name(name: &str) -> bool {
+    (name.starts_with('.') && name != ".cursor" && name != ".agents")
+        || matches!(name, "node_modules" | "dist" | "dist-electron" | "target")
+}
+
+fn dir_has_non_ignored_entry(dir_path: &Path) -> bool {
+    let entries = match fs::read_dir(dir_path) {
+        Ok(entries) => entries,
+        Err(_) => return false,
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name().to_string_lossy().to_string();
+        !is_ignored_entry_name(&name)
+    })
+}
+
+fn scan_dir_single_pass_inner(
     dir_path: &Path,
     depth: usize,
     max_depth: usize,
     markdown_only: bool,
-) -> Vec<FileItem> {
+) -> (Vec<FileItem>, bool) {
     if depth > max_depth {
-        return Vec::new();
+        return (Vec::new(), false);
     }
 
     let read_res = match fs::read_dir(dir_path) {
         Ok(entries) => entries,
-        Err(_) => return Vec::new(),
+        Err(_) => return (Vec::new(), false),
     };
 
     let mut items = Vec::new();
+    let mut has_any_non_ignored = false;
 
     for entry in read_res.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
 
-        // Skip hidden files & heavy project directories
-        if name.starts_with('.') && name != ".cursor" && name != ".agents" {
+        if is_ignored_entry_name(&name) {
             continue;
         }
-        if name == "node_modules" || name == "dist" || name == "dist-electron" || name == "target" {
-            continue;
-        }
+
+        has_any_non_ignored = true;
 
         let full_path = entry.path();
         let file_type = match entry.file_type() {
@@ -68,40 +83,34 @@ pub fn scan_dir_recursive(
         };
 
         if file_type.is_dir() {
-            let children = scan_dir_recursive(&full_path, depth + 1, max_depth, markdown_only);
+            let child_depth = depth + 1;
+            if child_depth > max_depth {
+                let has_unloaded = dir_has_non_ignored_entry(&full_path);
+                items.push(FileItem {
+                    name,
+                    path: full_path.to_string_lossy().to_string(),
+                    is_directory: true,
+                    children: Some(Vec::new()),
+                    has_unloaded_children: if has_unloaded { Some(true) } else { None },
+                    size: None,
+                });
+            } else {
+                let (children, sub_has_any) =
+                    scan_dir_single_pass_inner(&full_path, child_depth, max_depth, markdown_only);
 
-            if markdown_only && children.is_empty() {
-                // If directory has no markdown children, check if it had other non-markdown files.
-                // If it only contained non-markdown files (assets, images, scripts), omit it.
-                // If it is genuinely empty (0 files on disk), keep it so user can add files.
-                if let Ok(mut sub_entries) = fs::read_dir(&full_path) {
-                    let has_any_real_entry = sub_entries.any(|e| {
-                        if let Ok(sub) = e {
-                            let sub_name = sub.file_name().to_string_lossy().to_string();
-                            let is_hidden =
-                                sub_name.starts_with('.') && sub_name != ".cursor" && sub_name != ".agents";
-                            !is_hidden
-                                && sub_name != "node_modules"
-                                && sub_name != "dist"
-                                && sub_name != "dist-electron"
-                                && sub_name != "target"
-                        } else {
-                            false
-                        }
-                    });
-                    if has_any_real_entry {
-                        continue;
-                    }
+                if markdown_only && children.is_empty() && sub_has_any {
+                    continue;
                 }
-            }
 
-            items.push(FileItem {
-                name,
-                path: full_path.to_string_lossy().to_string(),
-                is_directory: true,
-                children: Some(children),
-                size: None,
-            });
+                items.push(FileItem {
+                    name,
+                    path: full_path.to_string_lossy().to_string(),
+                    is_directory: true,
+                    children: Some(children),
+                    has_unloaded_children: None,
+                    size: None,
+                });
+            }
         } else {
             if markdown_only {
                 let ext = full_path
@@ -120,6 +129,7 @@ pub fn scan_dir_recursive(
                 path: full_path.to_string_lossy().to_string(),
                 is_directory: false,
                 children: None,
+                has_unloaded_children: None,
                 size: Some(size),
             });
         }
@@ -136,7 +146,29 @@ pub fn scan_dir_recursive(
         }
     });
 
-    items
+    (items, has_any_non_ignored)
+}
+
+pub fn scan_dir_single_pass(
+    dir_path: &Path,
+    depth: usize,
+    max_depth: usize,
+    markdown_only: bool,
+) -> Vec<FileItem> {
+    scan_dir_single_pass_inner(dir_path, depth, max_depth, markdown_only).0
+}
+
+pub fn scan_dir_recursive(
+    dir_path: &Path,
+    depth: usize,
+    max_depth: usize,
+    markdown_only: bool,
+) -> Vec<FileItem> {
+    scan_dir_single_pass(dir_path, depth, max_depth, markdown_only)
+}
+
+pub fn scan_dir_shallow(dir_path: &Path, markdown_only: bool) -> Vec<FileItem> {
+    scan_dir_single_pass(dir_path, 0, 0, markdown_only)
 }
 
 #[tauri::command]
@@ -297,11 +329,26 @@ pub async fn scan_directory(
     crate::commands::image_ops::register_asset_search_dir(&path);
     crate::commands::image_ops::allow_asset_dir(&app, &path);
     let md_only = markdown_only.unwrap_or(true);
-    let items = tokio::task::spawn_blocking(move || {
-        scan_dir_recursive(&path, 0, 4, md_only)
-    })
-    .await
-    .map_err(|e| format!("Dizin tarama hatası: {}", e))?;
+    let items = tokio::task::spawn_blocking(move || scan_dir_single_pass(&path, 0, 2, md_only))
+        .await
+        .map_err(|e| format!("Dizin tarama hatası: {}", e))?;
+
+    Ok(items)
+}
+
+#[tauri::command]
+pub async fn scan_directory_shallow(
+    app: tauri::AppHandle,
+    dir_path: String,
+    markdown_only: Option<bool>,
+) -> Result<Vec<FileItem>, String> {
+    let path = PathBuf::from(dir_path);
+    crate::commands::image_ops::register_asset_search_dir(&path);
+    crate::commands::image_ops::allow_asset_dir(&app, &path);
+    let md_only = markdown_only.unwrap_or(true);
+    let items = tokio::task::spawn_blocking(move || scan_dir_shallow(&path, md_only))
+        .await
+        .map_err(|e| format!("Dizin tarama hatası: {}", e))?;
 
     Ok(items)
 }

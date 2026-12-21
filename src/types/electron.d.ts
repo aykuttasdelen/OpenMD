@@ -4,6 +4,7 @@ export interface FileItem {
   isDirectory: boolean;
   children?: FileItem[];
   size?: number;
+  hasUnloadedChildren?: boolean;
 }
 
 export interface Tab {
@@ -155,6 +156,7 @@ export interface ElectronAPI {
   saveFileDialog: (defaultName?: string, content?: string, defaultDir?: string) => Promise<string | null>;
   openDirectoryDialog: (markdownOnly?: boolean) => Promise<{ dirPath: string; tree: FileItem[] } | null>;
   readDirectory: (dirPath: string, markdownOnly?: boolean) => Promise<FileItem[]>;
+  readDirectoryShallow?: (dirPath: string, markdownOnly?: boolean) => Promise<FileItem[]>;
   createFile: (dirPath: string, fileName: string) => Promise<string>;
   createDirectory: (parentPath: string, dirName: string) => Promise<string>;
   deleteFile: (filePath: string) => Promise<boolean>;

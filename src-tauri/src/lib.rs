@@ -379,6 +379,7 @@ pub fn run() {
             fs_ops::read_file,
             fs_ops::write_file,
             fs_ops::scan_directory,
+            fs_ops::scan_directory_shallow,
             fs_ops::create_file,
             fs_ops::create_directory,
             fs_ops::rename_file,
@@ -624,6 +625,83 @@ mod tests {
         assert!(names.contains(&"doc.md"));
         assert!(names.contains(&"note.mdx"));
         assert!(!names.contains(&"ignore.js"));
+    }
+
+    #[test]
+    fn test_scan_dir_single_pass_and_lazy_depth_flag() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+
+        // 5-level nested tree: a/b/c/d/e/deep.md
+        let deep_dir = root.join("a").join("b").join("c").join("d").join("e");
+        fs::create_dir_all(&deep_dir).unwrap();
+        fs::write(deep_dir.join("deep.md"), "# Deep Note").unwrap();
+
+        // Folder with only non-markdown asset (must be pruned when markdown_only = true)
+        let images_dir = root.join("images");
+        fs::create_dir(&images_dir).unwrap();
+        fs::write(images_dir.join("logo.png"), "png").unwrap();
+
+        // Truly empty folder (must be kept)
+        let empty_dir = root.join("empty");
+        fs::create_dir(&empty_dir).unwrap();
+
+        // Initial scan (max_depth = 2)
+        let items = fs_ops::scan_dir_single_pass(root, 0, 2, true);
+        let root_names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+        assert!(!root_names.contains(&"images"), "images/ with only .png must be pruned");
+        assert!(root_names.contains(&"empty"), "empty/ must be kept");
+        assert!(root_names.contains(&"a"), "a/ must be present");
+
+        let empty_item = items.iter().find(|i| i.name == "empty").unwrap();
+        assert_eq!(empty_item.has_unloaded_children, None);
+        assert!(empty_item.children.as_ref().unwrap().is_empty());
+
+        let a_item = items.iter().find(|i| i.name == "a").unwrap();
+        assert_eq!(a_item.has_unloaded_children, None);
+        let b_item = a_item
+            .children
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|i| i.name == "b")
+            .unwrap();
+        assert_eq!(b_item.has_unloaded_children, None);
+        let c_item = b_item
+            .children
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|i| i.name == "c")
+            .unwrap();
+        assert_eq!(c_item.has_unloaded_children, Some(true));
+        assert!(c_item.children.as_ref().unwrap().is_empty());
+
+        // Verify camelCase serialization and skip_serializing_if = "Option::is_none"
+        let c_json = serde_json::to_string(c_item).unwrap();
+        assert!(c_json.contains("\"hasUnloadedChildren\":true"));
+        let empty_json = serde_json::to_string(empty_item).unwrap();
+        assert!(!empty_json.contains("hasUnloadedChildren"));
+
+        // Shallow scan on a/b/c -> returns d with has_unloaded_children == Some(true)
+        let c_children = fs_ops::scan_dir_shallow(&root.join("a/b/c"), true);
+        assert_eq!(c_children.len(), 1);
+        assert_eq!(c_children[0].name, "d");
+        assert_eq!(c_children[0].has_unloaded_children, Some(true));
+        assert!(c_children[0].children.as_ref().unwrap().is_empty());
+
+        // Shallow scan on a/b/c/d -> returns e with has_unloaded_children == Some(true)
+        let d_children = fs_ops::scan_dir_shallow(&root.join("a/b/c/d"), true);
+        assert_eq!(d_children.len(), 1);
+        assert_eq!(d_children[0].name, "e");
+        assert_eq!(d_children[0].has_unloaded_children, Some(true));
+
+        // Shallow scan on a/b/c/d/e -> reaches deep.md with no fixed 4-level limit
+        let e_children = fs_ops::scan_dir_shallow(&root.join("a/b/c/d/e"), true);
+        assert_eq!(e_children.len(), 1);
+        assert_eq!(e_children[0].name, "deep.md");
+        assert!(!e_children[0].is_directory);
+        assert_eq!(e_children[0].has_unloaded_children, None);
     }
 
     #[test]

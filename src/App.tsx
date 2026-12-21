@@ -95,6 +95,34 @@ function normalizeComparePath(filePath: string): string {
   return trimmed || (filePath.startsWith('/') ? '/' : filePath);
 }
 
+/**
+ * Immutably splices `children` into the directory matching `dirPath` and clears `hasUnloadedChildren`.
+ */
+function spliceDirectoryChildren(
+  tree: FileItem[],
+  dirPath: string,
+  children: FileItem[]
+): FileItem[] {
+  let changed = false;
+  const next = tree.map(item => {
+    if (item.isDirectory && item.path === dirPath) {
+      changed = true;
+      const updated: FileItem = { ...item, children };
+      delete updated.hasUnloadedChildren;
+      return updated;
+    }
+    if (item.isDirectory && item.children && item.children.length > 0) {
+      const updatedChildren = spliceDirectoryChildren(item.children, dirPath, children);
+      if (updatedChildren !== item.children) {
+        changed = true;
+        return { ...item, children: updatedChildren };
+      }
+    }
+    return item;
+  });
+  return changed ? next : tree;
+}
+
 const STORAGE_KEYS = {
   THEME: 'openmd-theme',
   TABS: 'openmd-session-tabs',
@@ -707,6 +735,21 @@ export const App: React.FC = () => {
       setFileTree(tree);
     }
   }, [rootFolderPath, filterMdOnly]);
+
+  const handleExpandFolder = useCallback(async (dirPath: string) => {
+    const api = getOpenMDAPI();
+    if (!api) return;
+    const reader = api.readDirectoryShallow ?? api.readDirectory;
+    if (!reader) return;
+    try {
+      const children = await reader(dirPath, filterMdOnly);
+      setFileTree(prev => spliceDirectoryChildren(prev, dirPath, children));
+    } catch (err: any) {
+      console.error('Folder expand error:', err);
+      pushToast('error', t('app.folderOpenError', { error: err?.message || String(err) }));
+      throw err;
+    }
+  }, [filterMdOnly, pushToast, t]);
 
   // Auto-Save effect supporting both existing files and untitled documents with default save location
   useEffect(() => {
@@ -2295,6 +2338,7 @@ export const App: React.FC = () => {
               setOcrModalOpen(true);
             }}
             onRefreshTree={handleRefreshTree}
+            onExpandFolder={handleExpandFolder}
             onSelectHeading={handleSelectHeading}
             onNotify={pushToast}
             onConfirm={requestConfirm}

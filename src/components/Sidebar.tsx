@@ -19,7 +19,8 @@ import {
   X,
   XCircle,
   FileCheck2,
-  ScanText
+  ScanText,
+  Loader2
 } from 'lucide-react';
 import { FileItem, OutlineItem } from '../types/electron';
 import { getBasename, getDirname, isMarkdownFileName } from '../utils/markdownUtils';
@@ -45,6 +46,7 @@ interface SidebarProps {
   onShowInFinder?: (path: string) => void;
   onOpenOCRForFile?: (filePath: string) => void;
   onRefreshTree: () => void;
+  onExpandFolder?: (dirPath: string) => Promise<void>;
   onSelectHeading: (line: number) => void;
   onNotify: (kind: ToastKind, message: string) => void;
   onConfirm: (options: ConfirmOptions) => Promise<boolean>;
@@ -73,6 +75,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   onShowInFinder,
   onOpenOCRForFile,
   onRefreshTree,
+  onExpandFolder,
   onSelectHeading,
   onNotify,
   onConfirm
@@ -81,6 +84,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   const [activeTab, setActiveTab] = useState<'files' | 'outline'>('files');
   const [searchFilter, setSearchFilter] = useState('');
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
+  const [loadingFolders, setLoadingFolders] = useState<Record<string, boolean>>({});
 
   // Inline creation & rename state
   const [creationState, setCreationState] = useState<InlineCreationState | null>(null);
@@ -105,11 +109,42 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     }
   }, [renamingPath]);
 
-  const toggleFolder = (path: string) => {
-    setExpandedFolders(prev => ({
-      ...prev,
-      [path]: !prev[path]
-    }));
+  useEffect(() => {
+    setExpandedFolders({});
+    setLoadingFolders({});
+  }, [rootPath]);
+
+  const toggleFolder = async (item: FileItem) => {
+    if (loadingFolders[item.path]) {
+      return;
+    }
+
+    if (item.hasUnloadedChildren && onExpandFolder) {
+      setLoadingFolders(prev => ({ ...prev, [item.path]: true }));
+      try {
+        await onExpandFolder(item.path);
+        setExpandedFolders(prev => ({ ...prev, [item.path]: true }));
+      } catch {
+        // Error notification is handled by parent onExpandFolder
+      } finally {
+        setLoadingFolders(prev => {
+          const next = { ...prev };
+          delete next[item.path];
+          return next;
+        });
+      }
+      return;
+    }
+
+    setExpandedFolders(prev => {
+      const currentlyExpanded = item.hasUnloadedChildren
+        ? prev[item.path] === true
+        : prev[item.path] !== false;
+      return {
+        ...prev,
+        [item.path]: !currentlyExpanded
+      };
+    });
   };
 
   const startCreate = (type: 'file' | 'folder', parentPath?: string) => {
@@ -273,7 +308,12 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     return items
       .filter(item => itemMatchesFilter(item, query, filterMdOnly))
       .map(item => {
-        const isExpanded = query ? true : expandedFolders[item.path] !== false;
+        const isExpanded = query
+          ? true
+          : item.hasUnloadedChildren
+            ? expandedFolders[item.path] === true
+            : expandedFolders[item.path] !== false;
+        const isLoading = Boolean(loadingFolders[item.path]);
         const isMarkdown = isMarkdownFileName(item.name);
         const isActive = activeFilePath === item.path;
         const isRenaming = renamingPath === item.path;
@@ -283,10 +323,16 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             <div key={item.path} style={{ paddingLeft: `${depth * 12}px` }}>
               <div 
                 className="file-tree-item"
-                onClick={() => toggleFolder(item.path)}
+                onClick={() => { void toggleFolder(item); }}
               >
                 <div className="file-tree-item-name">
-                  {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  {isLoading ? (
+                    <Loader2 size={14} className="spin" />
+                  ) : isExpanded ? (
+                    <ChevronDown size={14} />
+                  ) : (
+                    <ChevronRight size={14} />
+                  )}
                   {isExpanded ? <FolderOpen size={15} color="#60a5fa" /> : <Folder size={15} color="#60a5fa" />}
                   {isRenaming ? (
                     <input

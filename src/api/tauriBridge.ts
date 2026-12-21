@@ -116,6 +116,13 @@ export const tauriAPI = {
     return invoke<FileItem[]>('scan_directory', { dirPath, markdownOnly });
   },
 
+  readDirectoryShallow: async (
+    dirPath: string,
+    markdownOnly = true
+  ): Promise<FileItem[]> => {
+    return invoke<FileItem[]>('scan_directory_shallow', { dirPath, markdownOnly });
+  },
+
   createFile: async (dirPath: string, fileName: string): Promise<string> => {
     return invoke<string>('create_file', { dirPath, fileName });
   },

@@ -9,6 +9,8 @@ pub struct FileItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<FileItem>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_unloaded_children: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
 }
 

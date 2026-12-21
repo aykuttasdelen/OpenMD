@@ -1,4 +1,4 @@
-use crate::commands::fs_ops::{scan_dir_recursive, write_path_with_history};
+use crate::commands::fs_ops::{scan_dir_single_pass, write_path_with_history};
 use crate::commands::history_ops::HistoryState;
 use crate::models::{OpenDirectoryResult, OpenFileResult};
 use crate::watcher::WatcherState;
@@ -105,7 +105,7 @@ pub async fn open_directory_dialog(
             let md_only = markdown_only.unwrap_or(true);
 
             let tree = tokio::task::spawn_blocking(move || {
-                scan_dir_recursive(&path_clone, 0, 4, md_only)
+                scan_dir_single_pass(&path_clone, 0, 2, md_only)
             })
             .await
             .map_err(|e| format!("Dizin tarama hatası: {}", e))?;
