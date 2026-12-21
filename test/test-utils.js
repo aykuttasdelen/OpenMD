@@ -1028,20 +1028,25 @@ assert(/historyUnavailable/.test(statusBarSource), 'StatusBar must support histo
 assert(/autoSaveError/.test(statusBarSource), 'StatusBar must support autoSaveError warning badge');
 
 const appSource = await fs.readFile(path.resolve('src/App.tsx'), 'utf-8');
+const useTabsSource = await fs.readFile(path.resolve('src/hooks/useTabs.ts'), 'utf-8');
+const useWorkspaceSource = await fs.readFile(path.resolve('src/hooks/useWorkspace.ts'), 'utf-8');
+const useHistorySource = await fs.readFile(path.resolve('src/hooks/useHistory.ts'), 'utf-8');
+const useDiagnosticsSource = await fs.readFile(path.resolve('src/hooks/useDiagnostics.ts'), 'utf-8');
+
 assert(!/useState\(\{\s*line:\s*1,\s*col:\s*1\s*\}\)/.test(appSource), 'App.tsx must not hold cursorPos in React state');
 assert(/statusBarRef\.current\?\.setCursorPos\(line,\s*col\)/.test(appSource), 'App.tsx must forward cursor updates via statusBarRef');
-assert(/editorRef\.current\?\.dropTabState\(id\)/.test(appSource), 'App.tsx handleCloseTab must call editorRef.current?.dropTabState(id)');
-assert(/getAppDiagnostics/.test(appSource), 'App.tsx must fetch app diagnostics on mount');
-assert(/sessionLoadDrafts/.test(appSource), 'App.tsx must load session drafts from SQLite on Tauri startup');
-assert(/sessionSaveDrafts/.test(appSource), 'App.tsx must persist session drafts via SQLite in Tauri mode');
-assert(/sessionGetPrefs/.test(appSource), 'App.tsx must read session prefs to guard one-time migration');
-assert(/sessionSetPref/.test(appSource), 'App.tsx must persist migration flag via sessionSetPref');
-assert(/migrated_local_storage_v1/.test(appSource), 'App.tsx must guard localStorage migration with migrated_local_storage_v1');
-assert(/sessionHydratedRef/.test(appSource), 'App.tsx must guard against clobbering session_drafts before hydration');
+assert(/editorRef\.current\?\.dropTabState\(id\)/.test(useTabsSource), 'useTabs.ts handleCloseTab must call editorRef.current?.dropTabState(id)');
+assert(/getAppDiagnostics/.test(useDiagnosticsSource), 'useDiagnostics.ts must fetch app diagnostics on mount');
+assert(/sessionLoadDrafts/.test(useTabsSource), 'useTabs.ts must load session drafts from SQLite on Tauri startup');
+assert(/sessionSaveDrafts/.test(useTabsSource), 'useTabs.ts must persist session drafts via SQLite in Tauri mode');
+assert(/sessionGetPrefs/.test(useTabsSource), 'useTabs.ts must read session prefs to guard one-time migration');
+assert(/sessionSetPref/.test(useTabsSource), 'useTabs.ts must persist migration flag via sessionSetPref');
+assert(/migrated_local_storage_v1/.test(useTabsSource), 'useTabs.ts must guard localStorage migration with migrated_local_storage_v1');
+assert(/sessionHydratedRef/.test(useTabsSource), 'useTabs.ts must guard against clobbering session_drafts before hydration');
 
 // Verify handleNewFile is draft-only (zero disk pre-creation calls)
-const handleNewFileMatch = appSource.match(/const handleNewFile = useCallback\(([\s\S]*?)\n  \}, \[[^\]]*\]\);/);
-assert(handleNewFileMatch, 'Could not locate handleNewFile in App.tsx');
+const handleNewFileMatch = useTabsSource.match(/const handleNewFile = useCallback\(([\s\S]*?)\n  \}, \[[^\]]*\]\);/);
+assert(handleNewFileMatch, 'Could not locate handleNewFile in useTabs.ts');
 const handleNewFileBody = handleNewFileMatch[1];
 assert(!/getDefaultDocumentsDir|getDocumentsDir|getAvailablePath|writeFile/.test(handleNewFileBody), 'handleNewFile must be draft-only without disk pre-creation');
 assert(/filePath:\s*undefined/.test(handleNewFileBody), 'handleNewFile must create draft tab with filePath: undefined');
@@ -1126,18 +1131,18 @@ assert.deepStrictEqual(
   'Empty restoredTabs must keep currentTabs intact'
 );
 
-// Verify App.tsx uses mergeHydratedTabs across all 3 hydration paths and awaits migration save before setting flag
+// Verify useTabs.ts uses mergeHydratedTabs across all 3 hydration paths and awaits migration save before setting flag
 assert(
-  (appSource.match(/mergeHydratedTabs\(/g) || []).length >= 3,
-  'App.tsx must use mergeHydratedTabs across SQLite hydration, migration, and catch fallback paths'
+  (useTabsSource.match(/mergeHydratedTabs\(/g) || []).length >= 3,
+  'useTabs.ts must use mergeHydratedTabs across SQLite hydration, migration, and catch fallback paths'
 );
 assert(
-  /const saved = await persistDraftsNow\(merged\);[\s\S]*if \(saved\) \{[\s\S]*sessionSetPref\(PREF_MIGRATED_LOCAL_STORAGE, 'true'\)/.test(appSource),
-  'App.tsx migration path must await persistDraftsNow(merged) and set migration pref only after save succeeds'
+  /const saved = await persistDraftsNow\(merged\);[\s\S]*if \(saved\) \{[\s\S]*sessionSetPref\(PREF_MIGRATED_LOCAL_STORAGE, 'true'\)/.test(useTabsSource),
+  'useTabs.ts migration path must await persistDraftsNow(merged) and set migration pref only after save succeeds'
 );
 assert(
-  !/persistDraftsNow\(latestHandlersRef\.current\.tabs\);\s*api\.sessionSetPref/.test(appSource),
-  'App.tsx must not set migration pref without awaiting persistDraftsNow'
+  !/persistDraftsNow\(latestHandlersRef\.current\.tabs\);\s*api\.sessionSetPref/.test(useTabsSource),
+  'useTabs.ts must not set migration pref without awaiting persistDraftsNow'
 );
 console.log('✓ Task 7 Fix Round 1 mergeHydratedTabs and migration safety test passed');
 
@@ -1415,8 +1420,8 @@ console.log('✓ Task 8 shortcut consistency and i18n cleanup test passed');
   const electronDtsSource = await fs.readFile(path.resolve('src/types/electron.d.ts'), 'utf-8');
   assert(/openmdAPI\?:\s*ElectronAPI;/.test(electronDtsSource), 'electron.d.ts must declare Window.openmdAPI');
 
-  const handleCloseTabMatch = appSource.match(/const handleCloseTab = useCallback\(async \(id: string\) => \{([\s\S]*?)\n  \}, \[[^\]]*\]\);/);
-  assert(handleCloseTabMatch, 'Could not locate async handleCloseTab in App.tsx');
+  const handleCloseTabMatch = useTabsSource.match(/const handleCloseTab = useCallback\(async \(id: string\) => \{([\s\S]*?)\n  \}, \[[^\]]*\]\);/);
+  assert(handleCloseTabMatch, 'Could not locate async handleCloseTab in useTabs.ts');
   const handleCloseTabBody = handleCloseTabMatch[1];
   const awaitConfirmIdx = handleCloseTabBody.indexOf('await requestConfirm(');
   assert(awaitConfirmIdx !== -1, 'handleCloseTab must await requestConfirm(...)');
@@ -1439,10 +1444,10 @@ console.log('✓ Task 8 shortcut consistency and i18n cleanup test passed');
 
 // Test 30: Auto-Save pauses while an external conflict exists on the active tab
 {
-  const autoSaveMatch = appSource.match(
+  const autoSaveMatch = useTabsSource.match(
     /\/\/ Auto-Save effect[\s\S]*?useEffect\(\(\) => \{([\s\S]*?)\}, \[([\s\S]*?)\]\);/
   );
-  assert(autoSaveMatch, 'Could not locate Auto-Save useEffect in App.tsx');
+  assert(autoSaveMatch, 'Could not locate Auto-Save useEffect in useTabs.ts');
   const [, autoSaveBody, autoSaveDeps] = autoSaveMatch;
 
   assert(
@@ -1463,7 +1468,7 @@ console.log('✓ Task 8 shortcut consistency and i18n cleanup test passed');
     'Auto-Save setTimeout callback must re-check latestHandlersRef.current.externalConflicts[targetTabId] before calling writeFile'
   );
   assert(
-    /latestHandlersRef\.current\s*=\s*\{[\s\S]*?\bexternalConflicts\b[\s\S]*?\};/.test(appSource),
+    /latestHandlersRef\.current\s*=\s*\{[\s\S]*?\bexternalConflicts\b[\s\S]*?\};/.test(useTabsSource),
     'latestHandlersRef must track externalConflicts'
   );
 
@@ -1585,7 +1590,7 @@ console.log('✓ Task 8 shortcut consistency and i18n cleanup test passed');
   assert(/sluggerRef\.current\s*=\s*createSlugger\(\)/.test(previewSource), 'Preview.tsx must reset sluggerRef before render');
   assert(/onNavigateRelativeLink/.test(previewSource), 'Preview.tsx must accept and call onNavigateRelativeLink');
   assert(/onNavigateRelativeLink=\{handleNavigateRelativeLink\}/.test(appSource), 'App.tsx must pass handleNavigateRelativeLink to Preview');
-  assert(/pushToast\('warning',\s*t\('preview\.linkTargetNotFound'/.test(appSource), 'App.tsx must report missing relative link targets via warning toast');
+  assert(/pushToast\('warning',\s*t\('preview\.linkTargetNotFound'/.test(useTabsSource), 'useTabs.ts must report missing relative link targets via warning toast');
 
   console.log('✓ Task 6 heading slug IDs & relative Markdown link navigation test passed');
 }
@@ -1784,6 +1789,36 @@ export const example = true
   assert(/\.toLowerCase\(\)\.endsWith\('\.mdx'\)/.test(exportModalSource), 'ExportModal.tsx must derive isMdx for renderMarkdownForExport');
 
   console.log('✓ Task 7 YAML frontmatter & read-only MDX summary cards test passed');
+}
+
+// Test 34: Task 8 App.tsx modularization (< 700 lines), hook imports, and dropTabState cleanup paths
+{
+  const appLines = appSource.split(/\r?\n/);
+  assert(
+    appLines.length < 700,
+    `src/App.tsx must be < 700 lines after hook extraction, found ${appLines.length} lines`
+  );
+
+  for (const hookName of ['useTabs', 'useWorkspace', 'useHistory', 'useDiagnostics']) {
+    const importRegex = new RegExp(`import\\s*\\{[^}]*\\b${hookName}\\b[^}]*\\}\\s*from\\s*['"]\\.\\/hooks\\/${hookName}['"]`);
+    assert(importRegex.test(appSource), `src/App.tsx must import ${hookName} from ./hooks/${hookName}`);
+  }
+
+  assert(/export function useTabs\b/.test(useTabsSource), 'src/hooks/useTabs.ts must export useTabs');
+  assert(/export function useWorkspace\b/.test(useWorkspaceSource), 'src/hooks/useWorkspace.ts must export useWorkspace');
+  assert(/export function useHistory\b/.test(useHistorySource), 'src/hooks/useHistory.ts must export useHistory');
+  assert(/export function useDiagnostics\b/.test(useDiagnosticsSource), 'src/hooks/useDiagnostics.ts must export useDiagnostics');
+
+  const closeTabMatch = useTabsSource.match(/const handleCloseTab = useCallback\(async \(id: string\) => \{([\s\S]*?)\n  \}, \[[^\]]*\]\);/);
+  assert(closeTabMatch && /editorRef\.current\?\.dropTabState\(/.test(closeTabMatch[1]), 'handleCloseTab in useTabs.ts must call editorRef.current?.dropTabState(...)');
+
+  const closeWorkspaceMatch = useWorkspaceSource.match(/const performCloseWorkspace = useCallback\(\(\) => \{([\s\S]*?)\n  \}, \[[^\]]*\]\);/);
+  assert(closeWorkspaceMatch && /editorRef\.current\?\.dropTabState\(/.test(closeWorkspaceMatch[1]), 'performCloseWorkspace in useWorkspace.ts must call editorRef.current?.dropTabState(...)');
+
+  const deleteFileMatch = useWorkspaceSource.match(/const handleDeleteFileFromTree = useCallback\(async \(filePath: string\) => \{([\s\S]*?)\n  \}, \[[^\]]*\]\);/);
+  assert(deleteFileMatch && /editorRef\.current\?\.dropTabState\(/.test(deleteFileMatch[1]), 'handleDeleteFileFromTree in useWorkspace.ts must call editorRef.current?.dropTabState(...)');
+
+  console.log('✓ Task 8 App.tsx modularization and dropTabState cleanup paths test passed');
 }
 
 console.log('\nAll automated tests passed successfully! 🎉');
