@@ -18,10 +18,15 @@ pub async fn save_html(
     }
 
     if let Some(file) = dialog.save_file().await {
-        let path = file.path().to_string_lossy().to_string();
-        tokio::fs::write(file.path(), html_content)
-            .await
-            .map_err(|e| format!("HTML kaydedilemedi: {}", e))?;
+        let target_path = file.path().to_path_buf();
+        let path = target_path.to_string_lossy().to_string();
+        let bytes = html_content.into_bytes();
+        tokio::task::spawn_blocking(move || {
+            crate::commands::fs_ops::atomic_write_file(&target_path, &bytes)
+        })
+        .await
+        .map_err(|e| format!("HTML kaydedilemedi: {}", e))?
+        .map_err(|e| format!("HTML kaydedilemedi: {}", e))?;
         Ok(Some(path))
     } else {
         Ok(None)

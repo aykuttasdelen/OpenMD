@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod history_store;
+pub mod logging;
 pub mod menu;
 pub mod models;
 
@@ -7,12 +8,48 @@ use commands::history_ops::HistoryState;
 use commands::{dialogs, export_ops, fs_ops, history_ops, image_ops, ocr_ops};
 use history_store::HistoryStore;
 use menu::{build_app_menu, handle_menu_event};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tauri::{Emitter, Manager, State, WindowEvent};
+use tauri::{Emitter, Manager, RunEvent, State, WindowEvent};
 
 pub struct AppState {
     pub force_close: Arc<AtomicBool>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppDiagnostics {
+    pub history_available: bool,
+    pub log_file_path: Option<String>,
+    pub version: String,
+}
+
+pub struct AppDiagnosticsState {
+    pub history_available: bool,
+    pub log_file_path: Option<String>,
+}
+
+fn resolve_log_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(home) = app.path().home_dir() {
+            return Some(home.join("Library").join("Logs").join("OpenMD"));
+        }
+    }
+    app.path().app_log_dir().ok()
+}
+
+#[tauri::command]
+fn get_app_diagnostics(
+    app: tauri::AppHandle,
+    state: State<AppDiagnosticsState>,
+) -> AppDiagnostics {
+    AppDiagnostics {
+        history_available: state.history_available,
+        log_file_path: state.log_file_path.clone(),
+        version: app.package_info().version.to_string(),
+    }
 }
 
 #[tauri::command]
@@ -109,17 +146,21 @@ fn cancel_close(state: State<AppState>) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let force_close = Arc::new(AtomicBool::new(false));
-    let force_close_clone = Arc::clone(&force_close);
+    let force_close_window = Arc::clone(&force_close);
+    let force_close_exit = Arc::clone(&force_close);
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(AppState {
             force_close: Arc::clone(&force_close),
         })
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let handle = app.handle();
+            let log_file_path = resolve_log_dir(handle)
+                .and_then(logging::init_logger)
+                .map(|p| p.to_string_lossy().to_string());
+            logging::log_info(&format!("OpenMD {} starting", app.package_info().version));
+
             let menu = build_app_menu(handle, false)?;
             app.set_menu(menu)?;
 
@@ -129,17 +170,26 @@ pub fn run() {
                     match HistoryStore::open(db_path) {
                         Ok(store) => Some(Arc::new(store)),
                         Err(err) => {
-                            eprintln!("[history] Failed to open history store: {err}");
+                            logging::log_error(&format!(
+                                "[history] Failed to open history store: {err}"
+                            ));
                             None
                         }
                     }
                 }
                 Err(err) => {
-                    eprintln!("[history] Failed to resolve app_local_data_dir: {err}");
+                    logging::log_error(&format!(
+                        "[history] Failed to resolve app_local_data_dir: {err}"
+                    ));
                     None
                 }
             };
+            let history_available = history_store.is_some();
             app.manage(HistoryState(history_store));
+            app.manage(AppDiagnosticsState {
+                history_available,
+                log_file_path,
+            });
 
             // Scope asset protocol to user document directories; opened workspaces/files are added dynamically
             let asset_scope = app.asset_protocol_scope();
@@ -163,7 +213,7 @@ pub fn run() {
         })
         .on_window_event(move |window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event
-                && !force_close_clone.load(Ordering::SeqCst)
+                && !force_close_window.load(Ordering::SeqCst)
             {
                 api.prevent_close();
                 let _ = window.emit("app:window-closing", ());
@@ -205,9 +255,21 @@ pub fn run() {
             set_window_theme,
             close_window,
             cancel_close,
+            get_app_diagnostics,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(move |app_handle, event| {
+        if let RunEvent::ExitRequested { api, code, .. } = event
+            && !force_close_exit.load(Ordering::SeqCst)
+            && code.is_none()
+            && let Some(window) = app_handle.get_webview_window("main")
+        {
+            api.prevent_exit();
+            let _ = window.emit("app:window-closing", ());
+        }
+    });
 }
 
 #[cfg(test)]
@@ -672,5 +734,41 @@ mod tests {
         );
         assert!(!new_path.exists());
         assert_eq!(fs::read_to_string(&third_path).unwrap(), "tracked content");
+    }
+
+    #[test]
+    fn test_atomic_write_file_replaces_and_leaves_no_temp() {
+        let dir = tempdir().unwrap();
+        let target = dir.path().join("note.md");
+        fs::write(&target, "old contents").unwrap();
+
+        fs_ops::atomic_write_file(&target, b"new contents").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new contents");
+
+        let leftover_temps: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".openmd-tmp-"))
+            .collect();
+        assert!(
+            leftover_temps.is_empty(),
+            "atomic_write_file must not leave temp files behind: {:?}",
+            leftover_temps
+        );
+
+        let missing_parent_target = dir.path().join("does_not_exist").join("file.md");
+        let err = fs_ops::atomic_write_file(&missing_parent_target, b"boom");
+        assert!(err.is_err(), "missing parent directory must return Err");
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "new contents",
+            "existing file must stay intact on unrelated failure"
+        );
+    }
+
+    #[test]
+    fn test_resolve_quit_action_handles_missing_window() {
+        assert_eq!(menu::resolve_quit_action(true), menu::QuitAction::EmitClosing);
+        assert_eq!(menu::resolve_quit_action(false), menu::QuitAction::ExitNow);
     }
 }

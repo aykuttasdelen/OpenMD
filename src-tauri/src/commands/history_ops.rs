@@ -61,7 +61,7 @@ pub(crate) async fn capture_pre_write_baseline(
     {
         Ok(should) => should,
         Err(err) => {
-            eprintln!("[history] Failed pre-write baseline check: {err}");
+            crate::logging::log_warn(&format!("[history] Failed pre-write baseline check: {err}"));
             return None;
         }
     };
@@ -74,10 +74,10 @@ pub(crate) async fn capture_pre_write_baseline(
         Ok(meta) => meta,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
         Err(err) => {
-            eprintln!(
+            crate::logging::log_warn(&format!(
                 "[history] Failed to inspect pre-write file {}: {err}",
                 file_path.display()
-            );
+            ));
             return None;
         }
     };
@@ -90,10 +90,10 @@ pub(crate) async fn capture_pre_write_baseline(
         Ok(bytes) => bytes,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
         Err(err) => {
-            eprintln!(
+            crate::logging::log_warn(&format!(
                 "[history] Failed to read pre-write file {}: {err}",
                 file_path.display()
-            );
+            ));
             return None;
         }
     };
@@ -105,10 +105,10 @@ pub(crate) async fn capture_pre_write_baseline(
     match String::from_utf8(bytes) {
         Ok(text) => Some(text),
         Err(err) => {
-            eprintln!(
+            crate::logging::log_warn(&format!(
                 "[history] Skipping non-UTF-8 pre-write baseline for {}: {err}",
                 file_path.display()
-            );
+            ));
             None
         }
     }
@@ -137,17 +137,19 @@ pub(crate) async fn record_write_with_baseline(
             && old != new_content
             && let Err(err) = store.record_snapshot(&file_path, &old, "initial")
         {
-            eprintln!(
+            crate::logging::log_warn(&format!(
                 "[history] Failed to record initial baseline snapshot for {file_path}: {err}"
-            );
+            ));
         }
         if let Err(err) = store.record_snapshot(&file_path, &new_content, trigger) {
-            eprintln!("[history] Failed to record {trigger} snapshot for {file_path}: {err}");
+            crate::logging::log_warn(&format!(
+                "[history] Failed to record {trigger} snapshot for {file_path}: {err}"
+            ));
         }
     })
     .await
     {
-        eprintln!("[history] Snapshot background task failed: {err}");
+        crate::logging::log_error(&format!("[history] Snapshot background task failed: {err}"));
     }
 }
 
@@ -176,8 +178,11 @@ pub async fn restore_snapshot_inner(
             .map_err(|e| format!("Failed to create parent directory: {e}"))?;
     }
 
-    tokio::fs::write(target_path, &target_content)
+    let target_buf = target_path.to_path_buf();
+    let bytes = target_content.as_bytes().to_vec();
+    tokio::task::spawn_blocking(move || crate::commands::fs_ops::atomic_write_file(&target_buf, &bytes))
         .await
+        .map_err(|e| format!("Failed to write restored file: {e}"))?
         .map_err(|e| format!("Failed to write restored file: {e}"))?;
 
     Ok(target_content)

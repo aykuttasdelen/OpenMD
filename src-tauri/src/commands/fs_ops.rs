@@ -3,10 +3,12 @@ use crate::commands::history_ops::{
 };
 use crate::history_store::HistoryStore;
 use crate::models::FileItem;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncWriteExt;
 
 pub(crate) fn validate_single_component(name: &str) -> Result<(), String> {
@@ -146,6 +148,76 @@ pub async fn read_file(app: tauri::AppHandle, file_path: String) -> Result<Strin
         .map_err(|e| format!("Dosya okunamadı: {}", e))
 }
 
+/// Atomically writes `data` to `path` via a sibling temporary file, fsync, and rename.
+pub fn atomic_write_file(path: &Path, data: &[u8]) -> Result<(), String> {
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let pid = std::process::id();
+
+    let (mut tmp_file, tmp_path) = {
+        let mut opened = None;
+        let mut last_err = None;
+        for attempt in 0..16_u128 {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+                .wrapping_add(attempt);
+            let candidate = parent.join(format!(".openmd-tmp-{pid}-{nanos}"));
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+            {
+                Ok(file) => {
+                    opened = Some((file, candidate));
+                    break;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    last_err = Some(err);
+                }
+                Err(err) => {
+                    return Err(format!("Failed to create temporary file: {err}"));
+                }
+            }
+        }
+        match opened {
+            Some(pair) => pair,
+            None => {
+                return Err(format!(
+                    "Failed to allocate temporary file: {}",
+                    last_err
+                        .map(|e| e.to_string())
+                        .unwrap_or_else(|| "unknown error".to_string())
+                ));
+            }
+        }
+    };
+
+    let write_res = (|| -> std::io::Result<()> {
+        tmp_file.write_all(data)?;
+        tmp_file.sync_all()?;
+        tmp_file.flush()?;
+        Ok(())
+    })();
+
+    drop(tmp_file);
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Failed to write temporary file: {err}"));
+    }
+
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Failed to rename temporary file: {err}"));
+    }
+
+    Ok(())
+}
+
 /// Writes `content` to `path`, capturing a pre-write baseline and recording a history snapshot.
 pub(crate) async fn write_path_with_history(
     store: Option<Arc<HistoryStore>>,
@@ -155,8 +227,11 @@ pub(crate) async fn write_path_with_history(
 ) -> Result<(), String> {
     let pre_existing = capture_pre_write_baseline(store.clone(), path).await;
 
-    tokio::fs::write(path, &content)
+    let target = path.to_path_buf();
+    let bytes = content.as_bytes().to_vec();
+    tokio::task::spawn_blocking(move || atomic_write_file(&target, &bytes))
         .await
+        .map_err(|e| format!("Dosya yazılamadı: {}", e))?
         .map_err(|e| format!("Dosya yazılamadı: {}", e))?;
 
     record_write_with_baseline(
@@ -298,10 +373,12 @@ pub(crate) async fn rename_file_inner(
         {
             Ok(Ok(())) => {}
             Ok(Err(err)) => {
-                eprintln!("[history] Failed to update history paths on rename: {err}");
+                crate::logging::log_warn(&format!(
+                    "[history] Failed to update history paths on rename: {err}"
+                ));
             }
             Err(err) => {
-                eprintln!("[history] Rename history task failed: {err}");
+                crate::logging::log_error(&format!("[history] Rename history task failed: {err}"));
             }
         }
     }

@@ -1,5 +1,19 @@
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Emitter, Wry};
+use tauri::{AppHandle, Emitter, Manager, Wry};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuitAction {
+    EmitClosing,
+    ExitNow,
+}
+
+pub fn resolve_quit_action(has_main_window: bool) -> QuitAction {
+    if has_main_window {
+        QuitAction::EmitClosing
+    } else {
+        QuitAction::ExitNow
+    }
+}
 
 pub fn build_app_menu(app: &AppHandle, is_english: bool) -> Result<Menu<Wry>, tauri::Error> {
     let app_menu = Submenu::with_items(
@@ -17,7 +31,7 @@ pub fn build_app_menu(app: &AppHandle, is_english: bool) -> Result<Menu<Wry>, ta
             &PredefinedMenuItem::hide_others(app, Some(if is_english { "Hide Others" } else { "Diğerlerini Gizle" }))?,
             &PredefinedMenuItem::show_all(app, Some(if is_english { "Show All" } else { "Tümünü Göster" }))?,
             &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::quit(app, Some(if is_english { "Quit OpenMD" } else { "OpenMD'den Çık" }))?,
+            &MenuItem::with_id(app, "quit-app", if is_english { "Quit OpenMD" } else { "OpenMD'den Çık" }, true, Some("CmdOrCtrl+Q"))?,
         ],
     )?;
 
@@ -105,5 +119,19 @@ pub fn build_app_menu(app: &AppHandle, is_english: bool) -> Result<Menu<Wry>, ta
 }
 
 pub fn handle_menu_event(app: &AppHandle, event_id: &str) {
+    if event_id == "quit-app" {
+        let main_window = app.get_webview_window("main");
+        match resolve_quit_action(main_window.is_some()) {
+            QuitAction::EmitClosing => {
+                if let Some(window) = main_window {
+                    let _ = window.emit("app:window-closing", ());
+                }
+            }
+            QuitAction::ExitNow => {
+                app.exit(0);
+            }
+        }
+        return;
+    }
     let _ = app.emit("menu:command", event_id);
 }

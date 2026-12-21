@@ -1,7 +1,9 @@
+import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import {
+  AppDiagnostics,
   FileItem,
   OCRProgress,
   OCRResult,
@@ -225,7 +227,14 @@ export const tauriAPI = {
   },
 
   getAppVersion: async (): Promise<string> => {
-    return '1.2.0';
+    if (!isTauri()) {
+      return '1.2.0';
+    }
+    return getVersion();
+  },
+
+  getAppDiagnostics: async (): Promise<AppDiagnostics> => {
+    return invoke<AppDiagnostics>('get_app_diagnostics');
   },
 
   getDocumentsDir: async (): Promise<string> => {

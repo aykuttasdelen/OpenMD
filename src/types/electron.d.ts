@@ -117,6 +117,12 @@ export interface RecoverFileResult {
   content: string;
 }
 
+export interface AppDiagnostics {
+  historyAvailable: boolean;
+  logFilePath: string | null;
+  version: string;
+}
+
 export interface ElectronAPI {
   readFile: (filePath: string) => Promise<string>;
   writeFile: (filePath: string, content: string, saveSource?: SaveSource) => Promise<boolean>;
@@ -136,6 +142,7 @@ export interface ElectronAPI {
   exportPDF: (htmlContent?: string, defaultTitle?: string) => Promise<boolean>;
   saveHTMLFile: (htmlContent: string, defaultName?: string, defaultDir?: string | null) => Promise<string | null>;
   getAppVersion: () => Promise<string>;
+  getAppDiagnostics: () => Promise<AppDiagnostics>;
   getDocumentsDir?: () => Promise<string>;
   getDefaultDocumentsDir?: () => Promise<string>;
   toggleMaximize?: () => Promise<void>;

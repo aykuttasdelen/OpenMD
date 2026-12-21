@@ -93,6 +93,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     String(currentHistorySettings.maxVersionsPerFile)
   );
   const [historyBusy, setHistoryBusy] = useState(false);
+  const [appVersion, setAppVersion] = useState<string>('1.2.0');
   const [historyFeedback, setHistoryFeedback] = useState<{
     kind: 'success' | 'error';
     message: string;
@@ -114,6 +115,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!isOpen) {
       setHistoryFeedback(null);
     }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    let cancelled = false;
+    window.electronAPI
+      ?.getAppVersion()
+      .then((version) => {
+        if (!cancelled && version) {
+          setAppVersion(version);
+        }
+      })
+      .catch(() => {
+        // Keep fallback version when version lookup fails
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen]);
 
   useEffect(() => {
@@ -754,7 +775,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div>
                 <h2 style={{ fontSize: 20, fontWeight: 700, margin: '4px 0' }}>OpenMD</h2>
                 <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-                  {t('settings.aboutVersion')} 1.2.0
+                  {t('settings.aboutVersion')} {appVersion}
                 </div>
               </div>
               <p style={{ fontSize: 13.5, color: 'var(--text-secondary)', maxWidth: 420, lineHeight: 1.5 }}>
