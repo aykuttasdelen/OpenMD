@@ -6,15 +6,108 @@ pub mod models;
 
 use commands::history_ops::HistoryState;
 use commands::{dialogs, export_ops, fs_ops, history_ops, image_ops, ocr_ops};
-use history_store::HistoryStore;
+use history_store::{HistoryStore, RecentEntries};
 use menu::{build_app_menu, handle_menu_event};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager, RunEvent, State, WindowEvent};
 
 pub struct AppState {
     pub force_close: Arc<AtomicBool>,
+    pub menu_is_english: Arc<AtomicBool>,
+    pub frontend_ready: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+pub struct PendingOpenedFiles(pub Mutex<Vec<String>>);
+
+pub fn is_supported_open_path(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.to_ascii_lowercase())
+            .as_deref(),
+        Some("md" | "mdx" | "markdown" | "pdf")
+    )
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn is_markdown_open_path(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.to_ascii_lowercase())
+            .as_deref(),
+        Some("md" | "mdx" | "markdown")
+    )
+}
+
+fn push_unique_supported_paths<I: IntoIterator<Item = String>>(
+    target: &mut Vec<String>,
+    paths: I,
+) -> Vec<String> {
+    let mut added = Vec::new();
+    for path_str in paths {
+        if !is_supported_open_path(Path::new(&path_str)) {
+            continue;
+        }
+        if !target.contains(&path_str) {
+            target.push(path_str.clone());
+            added.push(path_str);
+        }
+    }
+    added
+}
+
+impl PendingOpenedFiles {
+    pub fn push_paths<I: IntoIterator<Item = String>>(&self, paths: I) -> Vec<String> {
+        let mut queue = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        push_unique_supported_paths(&mut queue, paths)
+    }
+
+    pub fn consume(&self) -> Vec<String> {
+        let mut queue = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *queue)
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub fn push_or_prepare_emit<I: IntoIterator<Item = String>>(
+        &self,
+        frontend_ready: &AtomicBool,
+        paths: I,
+    ) -> Option<Vec<String>> {
+        let mut queue = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if frontend_ready.load(Ordering::SeqCst) {
+            let mut deduped = Vec::new();
+            push_unique_supported_paths(&mut deduped, paths);
+            if deduped.is_empty() {
+                None
+            } else {
+                Some(deduped)
+            }
+        } else {
+            push_unique_supported_paths(&mut queue, paths);
+            None
+        }
+    }
+}
+
+pub(crate) fn refresh_app_menu(
+    app: &tauri::AppHandle,
+    recents: &RecentEntries,
+    is_english: bool,
+) {
+    match build_app_menu(app, is_english, recents) {
+        Ok(menu) => {
+            if let Err(err) = app.set_menu(menu) {
+                logging::log_warn(&format!("[menu] Failed to update app menu: {err}"));
+            }
+        }
+        Err(err) => {
+            logging::log_warn(&format!("[menu] Failed to build app menu: {err}"));
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -53,11 +146,32 @@ fn get_app_diagnostics(
 }
 
 #[tauri::command]
-fn set_menu_language(app: tauri::AppHandle, lang: String) -> Result<(), String> {
+fn set_menu_language(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    history_state: State<HistoryState>,
+    lang: String,
+) -> Result<(), String> {
     let is_en = lang == "en";
-    let menu = build_app_menu(&app, is_en).map_err(|e| e.to_string())?;
+    state.menu_is_english.store(is_en, Ordering::SeqCst);
+    let recents = history_state
+        .store()
+        .ok()
+        .and_then(|s| s.get_recents().ok())
+        .unwrap_or_default();
+    let menu = build_app_menu(&app, is_en, &recents).map_err(|e| e.to_string())?;
     app.set_menu(menu).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[tauri::command]
+fn consume_pending_opened_files(
+    app_state: State<AppState>,
+    pending: State<PendingOpenedFiles>,
+) -> Vec<String> {
+    let mut queue = pending.0.lock().unwrap_or_else(|e| e.into_inner());
+    app_state.frontend_ready.store(true, Ordering::SeqCst);
+    std::mem::take(&mut *queue)
 }
 
 #[tauri::command]
@@ -152,7 +266,10 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(AppState {
             force_close: Arc::clone(&force_close),
+            menu_is_english: Arc::new(AtomicBool::new(false)),
+            frontend_ready: Arc::new(AtomicBool::new(false)),
         })
+        .manage(PendingOpenedFiles::default())
         .plugin(tauri_plugin_opener::init())
         .register_asynchronous_uri_scheme_protocol("openmd-asset", |ctx, request, responder| {
             let query = request.uri().query().unwrap_or_default().to_string();
@@ -193,9 +310,6 @@ pub fn run() {
                 .map(|p| p.to_string_lossy().to_string());
             logging::log_info(&format!("OpenMD {} starting", app.package_info().version));
 
-            let menu = build_app_menu(handle, false)?;
-            app.set_menu(menu)?;
-
             let history_store = match app.path().app_local_data_dir() {
                 Ok(data_dir) => {
                     let db_path = data_dir.join("history.db");
@@ -216,6 +330,13 @@ pub fn run() {
                     None
                 }
             };
+            let initial_recents = history_store
+                .as_ref()
+                .and_then(|s| s.get_recents().ok())
+                .unwrap_or_default();
+            let menu = build_app_menu(handle, false, &initial_recents)?;
+            app.set_menu(menu)?;
+
             let history_available = history_store.is_some();
             app.manage(HistoryState(history_store));
             app.manage(AppDiagnosticsState {
@@ -285,6 +406,10 @@ pub fn run() {
             history_ops::session_save_drafts,
             history_ops::session_get_prefs,
             history_ops::session_set_pref,
+            history_ops::recents_get,
+            history_ops::recents_add,
+            history_ops::recents_clear,
+            consume_pending_opened_files,
             set_menu_language,
             get_default_documents_dir,
             toggle_maximize,
@@ -297,13 +422,41 @@ pub fn run() {
         .expect("error while building tauri application");
 
     app.run(move |app_handle, event| {
-        if let RunEvent::ExitRequested { api, code, .. } = event
-            && !force_close_exit.load(Ordering::SeqCst)
-            && code.is_none()
-            && let Some(window) = app_handle.get_webview_window("main")
-        {
-            api.prevent_exit();
-            let _ = window.emit("app:window-closing", ());
+        match event {
+            RunEvent::ExitRequested { api, code, .. } => {
+                if !force_close_exit.load(Ordering::SeqCst)
+                    && code.is_none()
+                    && let Some(window) = app_handle.get_webview_window("main")
+                {
+                    api.prevent_exit();
+                    let _ = window.emit("app:window-closing", ());
+                }
+            }
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            RunEvent::Opened { urls } => {
+                let mut paths = Vec::new();
+                for url in urls {
+                    if let Ok(path) = url.to_file_path()
+                        && is_supported_open_path(&path)
+                    {
+                        if is_markdown_open_path(&path) {
+                            image_ops::register_asset_file_parent(&path);
+                            image_ops::allow_asset_file_parent(app_handle, &path);
+                        }
+                        paths.push(path.to_string_lossy().to_string());
+                    }
+                }
+                if !paths.is_empty() {
+                    let pending = app_handle.state::<PendingOpenedFiles>();
+                    let app_state = app_handle.state::<AppState>();
+                    if let Some(emit_paths) =
+                        pending.push_or_prepare_emit(&app_state.frontend_ready, paths)
+                    {
+                        let _ = app_handle.emit("app:open-files", emit_paths);
+                    }
+                }
+            }
+            _ => {}
         }
     });
 }
@@ -1006,5 +1159,74 @@ mod tests {
             ),
             Err(image_ops::ImageResolveError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn test_pending_opened_files_queues_dedups_and_drains() {
+        let queue = PendingOpenedFiles::default();
+        let added = queue.push_paths([
+            "/tmp/alpha.MD".to_string(),
+            "/tmp/ignore.txt".to_string(),
+            "/tmp/beta.markdown".to_string(),
+            "/tmp/alpha.MD".to_string(),
+            "/tmp/gamma.mdx".to_string(),
+            "/tmp/doc.PDF".to_string(),
+            "/tmp/image.png".to_string(),
+            "/tmp/beta.markdown".to_string(),
+        ]);
+
+        assert_eq!(
+            added,
+            vec![
+                "/tmp/alpha.MD".to_string(),
+                "/tmp/beta.markdown".to_string(),
+                "/tmp/gamma.mdx".to_string(),
+                "/tmp/doc.PDF".to_string(),
+            ]
+        );
+
+        let second_batch = queue.push_paths([
+            "/tmp/alpha.MD".to_string(),
+            "/tmp/delta.md".to_string(),
+        ]);
+        assert_eq!(second_batch, vec!["/tmp/delta.md".to_string()]);
+
+        let drained = queue.consume();
+        assert_eq!(
+            drained,
+            vec![
+                "/tmp/alpha.MD".to_string(),
+                "/tmp/beta.markdown".to_string(),
+                "/tmp/gamma.mdx".to_string(),
+                "/tmp/doc.PDF".to_string(),
+                "/tmp/delta.md".to_string(),
+            ]
+        );
+        assert!(queue.consume().is_empty());
+        assert!(!is_supported_open_path(std::path::Path::new("/tmp/notes.txt")));
+        assert!(is_supported_open_path(std::path::Path::new("/tmp/README.MARKDOWN")));
+
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            let ready = AtomicBool::new(false);
+            let cold = queue.push_or_prepare_emit(
+                &ready,
+                vec!["/tmp/cold.md".to_string(), "/tmp/ignore.txt".to_string()],
+            );
+            assert!(cold.is_none());
+            assert_eq!(queue.consume(), vec!["/tmp/cold.md".to_string()]);
+
+            ready.store(true, Ordering::SeqCst);
+            let warm = queue.push_or_prepare_emit(
+                &ready,
+                vec![
+                    "/tmp/warm.md".to_string(),
+                    "/tmp/warm.md".to_string(),
+                    "/tmp/ignore.png".to_string(),
+                ],
+            );
+            assert_eq!(warm, Some(vec!["/tmp/warm.md".to_string()]));
+            assert!(queue.consume().is_empty());
+        }
     }
 }

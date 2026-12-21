@@ -3,12 +3,13 @@ use crate::commands::image_ops::{
     allow_asset_file_parent, register_asset_file_parent, MAX_REGISTERED_ASSET_DIRS,
 };
 use crate::history_store::{
-    DeletedFileSummary, DiffResult, HistorySettings, HistoryStats, HistoryStore,
+    DeletedFileSummary, DiffResult, HistorySettings, HistoryStats, HistoryStore, RecentEntries,
     SessionDraftRecord, SnapshotSummary, MAX_SNAPSHOT_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
 use tokio::io::AsyncWriteExt;
@@ -486,6 +487,43 @@ pub async fn session_set_pref(
         Ok(true)
     })
     .await
+}
+
+/// Returns the persisted list of recent files and workspaces.
+#[tauri::command]
+pub async fn recents_get(state: State<'_, HistoryState>) -> Result<RecentEntries, String> {
+    let store = state.store()?;
+    run_blocking_store(store, |s| s.get_recents()).await
+}
+
+/// Adds a recent file or workspace entry and rebuilds the native Open Recent menu.
+#[tauri::command]
+pub async fn recents_add(
+    app: AppHandle,
+    state: State<'_, HistoryState>,
+    app_state: State<'_, crate::AppState>,
+    kind: String,
+    path: String,
+) -> Result<RecentEntries, String> {
+    let store = state.store()?;
+    let recents = run_blocking_store(store, move |s| s.add_recent(&kind, &path)).await?;
+    let is_english = app_state.menu_is_english.load(Ordering::SeqCst);
+    crate::refresh_app_menu(&app, &recents, is_english);
+    Ok(recents)
+}
+
+/// Clears all recent files and workspaces and rebuilds the native Open Recent menu.
+#[tauri::command]
+pub async fn recents_clear(
+    app: AppHandle,
+    state: State<'_, HistoryState>,
+    app_state: State<'_, crate::AppState>,
+) -> Result<RecentEntries, String> {
+    let store = state.store()?;
+    let recents = run_blocking_store(store, |s| s.clear_recents()).await?;
+    let is_english = app_state.menu_is_english.load(Ordering::SeqCst);
+    crate::refresh_app_menu(&app, &recents, is_english);
+    Ok(recents)
 }
 
 #[cfg(test)]

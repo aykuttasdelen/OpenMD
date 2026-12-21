@@ -26,7 +26,7 @@ import {
   RecoverFileResult,
   SessionDraftRecord
 } from './types/electron';
-import { isTauri } from './api/tauriBridge';
+import { getOpenMDAPI, isTauri } from './api/tauriBridge';
 import { DEFAULT_WELCOME_MARKDOWN } from './utils/defaultDocument';
 import { useTranslation } from './i18n/LanguageContext';
 import { 
@@ -265,6 +265,7 @@ export const App: React.FC = () => {
 
   // Session hydration guards for Tauri SQLite drafts
   const sessionHydratedRef = useRef<boolean>(!isTauri());
+  const [sessionHydrated, setSessionHydrated] = useState<boolean>(() => !isTauri());
   const useLocalStorageDraftsRef = useRef<boolean>(!isTauri());
   const initialTabsRef = useRef<Tab[]>(tabs);
   const dirtyBeforeHydrationRef = useRef<boolean>(false);
@@ -393,6 +394,7 @@ export const App: React.FC = () => {
             );
           }
           sessionHydratedRef.current = true;
+          setSessionHydrated(true);
           return;
         }
 
@@ -452,6 +454,7 @@ export const App: React.FC = () => {
         }
 
         sessionHydratedRef.current = true;
+        setSessionHydrated(true);
       } catch (err) {
         console.warn('Failed to load session drafts from SQLite, falling back to localStorage:', err);
         if (cancelled) return;
@@ -473,6 +476,7 @@ export const App: React.FC = () => {
           saveTabsToLocalStorage(latestHandlersRef.current.tabs);
         }
         sessionHydratedRef.current = true;
+        setSessionHydrated(true);
       }
     };
 
@@ -781,15 +785,16 @@ export const App: React.FC = () => {
   }, [tabs, t]);
 
   const openFileInTab = useCallback((filePath: string, name: string, content: string) => {
-    const existing = tabs.find(t => t.filePath === filePath);
+    const existing = latestHandlersRef.current.tabs.find(t => t.filePath === filePath);
     if (existing) {
       setActiveTabId(existing.id);
       setTimeout(() => editorRef.current?.focus(), 60);
       return;
     }
 
+    const newId = createTabId();
     const newTab: Tab = {
-      id: `tab-${Date.now()}`,
+      id: newId,
       title: name,
       filePath,
       content,
@@ -797,10 +802,15 @@ export const App: React.FC = () => {
       isModified: false
     };
 
-    setTabs(prev => [...prev, newTab]);
-    setActiveTabId(newTab.id);
+    setTabs(prev => {
+      if (prev.some(t => t.filePath === filePath)) {
+        return prev;
+      }
+      return [...prev, newTab];
+    });
+    setActiveTabId(newId);
     setTimeout(() => editorRef.current?.focus(), 60);
-  }, [tabs]);
+  }, []);
 
   const openHistoryModal = useCallback((initialTab: 'current' | 'deleted' = 'current') => {
     setHistoryModalInitialTab(initialTab);
@@ -943,6 +953,9 @@ export const App: React.FC = () => {
           setRootFolderPath(result.dirPath);
           setFileTree(result.tree);
           setSidebarOpen(true);
+          void window.electronAPI.recentsAdd?.('workspace', result.dirPath).catch((err) => {
+            console.warn('Failed to record recent workspace:', err);
+          });
         }
       } catch (err: any) {
         console.error('Folder open error:', err);
@@ -1002,6 +1015,9 @@ export const App: React.FC = () => {
         const result = await window.electronAPI.openFileDialog();
         if (result) {
           openFileInTab(result.filePath, result.name, result.content);
+          void window.electronAPI.recentsAdd?.('file', result.filePath).catch((err) => {
+            console.warn('Failed to record recent file:', err);
+          });
         }
       } catch (err: any) {
         console.error('File open error:', err);
@@ -1021,6 +1037,75 @@ export const App: React.FC = () => {
       input.click();
     }
   }, [openFileInTab, t, pushToast]);
+
+  const openExternalPaths = useCallback(async (paths: string[]) => {
+    const api = getOpenMDAPI();
+    if (!api || paths.length === 0) return;
+
+    const seen = new Set<string>();
+    for (const rawPath of paths) {
+      if (!rawPath || seen.has(rawPath)) continue;
+      seen.add(rawPath);
+
+      const name = getBasename(rawPath);
+      if (rawPath.toLowerCase().endsWith('.pdf')) {
+        setOcrInitialPdfPath(rawPath);
+        setOcrModalOpen(true);
+        continue;
+      }
+
+      if (!isMarkdownFileName(name) && !/\.markdown$/i.test(name)) {
+        continue;
+      }
+
+      try {
+        const content = await api.readFile(rawPath);
+        openFileInTab(rawPath, name, content);
+        void api.recentsAdd?.('file', rawPath).catch((err) => {
+          console.warn('Failed to record recent file:', err);
+        });
+      } catch (err: any) {
+        console.warn('Failed to open external file:', rawPath, err);
+        pushToast('error', t('app.fileOpenError', { error: err?.message || String(err) }));
+      }
+    }
+  }, [openFileInTab, pushToast, t]);
+
+  const handleOpenRecentFile = useCallback(async (index: number) => {
+    const api = getOpenMDAPI();
+    if (!api?.recentsGet) return;
+    try {
+      const recents = await api.recentsGet();
+      const targetPath = recents.files[index];
+      if (!targetPath) return;
+      const content = await api.readFile(targetPath);
+      openFileInTab(targetPath, getBasename(targetPath), content);
+      void api.recentsAdd?.('file', targetPath).catch((err) => {
+        console.warn('Failed to record recent file:', err);
+      });
+    } catch (err: any) {
+      pushToast('error', t('app.fileOpenError', { error: err?.message || String(err) }));
+    }
+  }, [openFileInTab, pushToast, t]);
+
+  const handleOpenRecentWorkspace = useCallback(async (index: number) => {
+    const api = getOpenMDAPI();
+    if (!api?.recentsGet) return;
+    try {
+      const recents = await api.recentsGet();
+      const targetDir = recents.workspaces[index];
+      if (!targetDir) return;
+      const tree = await api.readDirectory(targetDir, filterMdOnly);
+      setRootFolderPath(targetDir);
+      setFileTree(tree);
+      setSidebarOpen(true);
+      void api.recentsAdd?.('workspace', targetDir).catch((err) => {
+        console.warn('Failed to record recent workspace:', err);
+      });
+    } catch (err: any) {
+      pushToast('error', t('app.folderOpenError', { error: err?.message || String(err) }));
+    }
+  }, [filterMdOnly, pushToast, t]);
 
   const handleSaveFile = useCallback(async (saveAs = false) => {
     if (!activeTab) return;
@@ -1057,6 +1142,9 @@ export const App: React.FC = () => {
         if (rootFolderPath) {
           handleRefreshTree();
         }
+        void window.electronAPI.recentsAdd?.('file', targetPath).catch((err) => {
+          console.warn('Failed to record recent file:', err);
+        });
       } catch (err: any) {
         pushToast('error', t('app.fileSaveError', { error: err.message }));
       }
@@ -1317,6 +1405,9 @@ export const App: React.FC = () => {
       try {
         const content = await window.electronAPI.readFile(filePath);
         openFileInTab(filePath, name, content);
+        void window.electronAPI.recentsAdd?.('file', filePath).catch((err) => {
+          console.warn('Failed to record recent file:', err);
+        });
       } catch (err: any) {
         pushToast('error', t('app.fileOpenError', { error: err.message }));
       }
@@ -1360,6 +1451,9 @@ export const App: React.FC = () => {
     handleInsertFormat,
     openHistoryModal,
     openFileInTab,
+    openExternalPaths,
+    handleOpenRecentFile,
+    handleOpenRecentWorkspace,
     tabs,
     activeTabId,
     filterMdOnly
@@ -1374,6 +1468,9 @@ export const App: React.FC = () => {
     handleInsertFormat,
     openHistoryModal,
     openFileInTab,
+    openExternalPaths,
+    handleOpenRecentFile,
+    handleOpenRecentWorkspace,
     tabs,
     activeTabId,
     filterMdOnly
@@ -1536,11 +1633,59 @@ export const App: React.FC = () => {
         case 'format-code': h.handleInsertFormat('```\n', '\n```', '// code'); break;
         case 'format-math': h.handleInsertFormat('$$\n', '\n$$', 'E = mc^2'); break;
         case 'format-link': h.handleInsertFormat('[', '](https://example.com)', 'link'); break;
+        default: {
+          if (cmd.startsWith('recent-file:')) {
+            const idx = Number.parseInt(cmd.slice('recent-file:'.length), 10);
+            if (!Number.isNaN(idx) && idx >= 0) {
+              void h.handleOpenRecentFile(idx);
+            }
+          } else if (cmd.startsWith('recent-workspace:')) {
+            const idx = Number.parseInt(cmd.slice('recent-workspace:'.length), 10);
+            if (!Number.isNaN(idx) && idx >= 0) {
+              void h.handleOpenRecentWorkspace(idx);
+            }
+          } else if (cmd === 'clear-recents') {
+            void getOpenMDAPI()?.recentsClear?.().catch((err) => {
+              console.warn('Failed to clear recents:', err);
+            });
+          }
+          break;
+        }
       }
     });
 
     return cleanup;
   }, []);
+
+  // Finder Open Files (warm-start event + cold-start pending queue)
+  useEffect(() => {
+    const api = getOpenMDAPI();
+    if (!api?.onOpenFiles) return;
+    return api.onOpenFiles((paths) => {
+      void latestHandlersRef.current.openExternalPaths(paths);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!sessionHydrated) return;
+    const api = getOpenMDAPI();
+    if (!api?.consumePendingOpenedFiles) return;
+
+    let cancelled = false;
+    api.consumePendingOpenedFiles()
+      .then((paths) => {
+        if (!cancelled && paths.length > 0) {
+          void latestHandlersRef.current.openExternalPaths(paths);
+        }
+      })
+      .catch((err) => {
+        console.warn('Failed to consume pending opened files:', err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionHydrated]);
 
   // Drag and Drop File & Folder Support
   useEffect(() => {
@@ -1556,10 +1701,13 @@ export const App: React.FC = () => {
             continue;
           }
 
-          if (isMarkdownFileName(name)) {
+          if (isMarkdownFileName(name) || /\.markdown$/i.test(name)) {
             try {
               const content = await api.readFile(droppedPath);
               latestHandlersRef.current.openFileInTab(droppedPath, name, content);
+              void api.recentsAdd?.('file', droppedPath).catch((err) => {
+                console.warn('Failed to record recent file:', err);
+              });
             } catch (e) {
               console.warn('Failed to open file:', droppedPath, e);
             }
@@ -1572,6 +1720,9 @@ export const App: React.FC = () => {
               setRootFolderPath(droppedPath);
               setFileTree(tree);
               setSidebarOpen(true);
+              void api.recentsAdd?.('workspace', droppedPath).catch((err) => {
+                console.warn('Failed to record recent workspace:', err);
+              });
             }
           } catch {
             // Not a directory or no markdown files

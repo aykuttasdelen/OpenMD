@@ -18,6 +18,7 @@ import {
   HistoryStats,
   RecoverFileResult,
   SessionDraftRecord,
+  RecentEntries,
 } from '../types/electron';
 import { escapeHtml, getExternalLinkHref } from '../utils/markdownUtils';
 
@@ -355,6 +356,26 @@ export const tauriAPI = {
 
   onWindowClosing: (callback: () => void): (() => void) => {
     return subscribeEvent<void>('app:window-closing', () => callback());
+  },
+
+  consumePendingOpenedFiles: async (): Promise<string[]> => {
+    return invoke<string[]>('consume_pending_opened_files');
+  },
+
+  onOpenFiles: (callback: (paths: string[]) => void): (() => void) => {
+    return subscribeEvent<string[]>('app:open-files', callback);
+  },
+
+  recentsGet: async (): Promise<RecentEntries> => {
+    return invoke<RecentEntries>('recents_get');
+  },
+
+  recentsAdd: async (kind: 'file' | 'workspace', path: string): Promise<RecentEntries> => {
+    return invoke<RecentEntries>('recents_add', { kind, path });
+  },
+
+  recentsClear: async (): Promise<RecentEntries> => {
+    return invoke<RecentEntries>('recents_clear');
   },
 
   onFileDrop: (callback: (paths: string[]) => void): (() => void) => {

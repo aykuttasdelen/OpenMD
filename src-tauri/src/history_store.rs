@@ -20,6 +20,17 @@ pub const MIN_AUTOSAVE_INTERVAL_MINUTES: u32 = 1;
 pub const MAX_AUTOSAVE_INTERVAL_MINUTES: u32 = 60;
 pub const MAX_SNAPSHOT_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_DIFF_LINES: usize = 50_000;
+pub const MAX_RECENT_FILES: usize = 10;
+pub const MAX_RECENT_WORKSPACES: usize = 5;
+pub const APP_PREF_RECENT_FILES: &str = "recent_files";
+pub const APP_PREF_RECENT_WORKSPACES: &str = "recent_workspaces";
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentEntries {
+    pub files: Vec<String>,
+    pub workspaces: Vec<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -883,6 +894,70 @@ impl HistoryStore {
         Ok(())
     }
 
+    /// Returns the persisted lists of recent files and recent workspaces.
+    pub fn get_recents(&self) -> Result<RecentEntries, String> {
+        let conn = self.lock_conn()?;
+        let files = read_pref_string_list(&conn, APP_PREF_RECENT_FILES, MAX_RECENT_FILES)?;
+        let workspaces =
+            read_pref_string_list(&conn, APP_PREF_RECENT_WORKSPACES, MAX_RECENT_WORKSPACES)?;
+        Ok(RecentEntries { files, workspaces })
+    }
+
+    /// Adds a recent `"file"` or `"workspace"` path, deduplicating, moving it to the front, and capping list length.
+    pub fn add_recent(&self, kind: &str, path: &str) -> Result<RecentEntries, String> {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return Err("Recent path cannot be empty".to_string());
+        }
+        let normalized = Self::normalize_path(trimmed);
+        if normalized.is_empty() {
+            return Err("Recent path cannot be empty".to_string());
+        }
+
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+
+        let mut files = read_pref_string_list(&tx, APP_PREF_RECENT_FILES, MAX_RECENT_FILES)?;
+        let mut workspaces =
+            read_pref_string_list(&tx, APP_PREF_RECENT_WORKSPACES, MAX_RECENT_WORKSPACES)?;
+
+        match kind {
+            "file" => {
+                files.retain(|p| p != &normalized);
+                files.insert(0, normalized);
+                files.truncate(MAX_RECENT_FILES);
+                write_pref_string_list(&tx, APP_PREF_RECENT_FILES, &files)?;
+            }
+            "workspace" => {
+                workspaces.retain(|p| p != &normalized);
+                workspaces.insert(0, normalized);
+                workspaces.truncate(MAX_RECENT_WORKSPACES);
+                write_pref_string_list(&tx, APP_PREF_RECENT_WORKSPACES, &workspaces)?;
+            }
+            other => {
+                return Err(format!(
+                    "Invalid recent kind '{other}'; expected 'file' or 'workspace'"
+                ));
+            }
+        }
+
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(RecentEntries { files, workspaces })
+    }
+
+    /// Clears all persisted recent files and recent workspaces.
+    pub fn clear_recents(&self) -> Result<RecentEntries, String> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM app_prefs WHERE key IN (?1, ?2)",
+            params![APP_PREF_RECENT_FILES, APP_PREF_RECENT_WORKSPACES],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(RecentEntries::default())
+    }
+
     /// Permanently deletes a tracked file and all its snapshots via cascade, then reclaims free pages.
     pub fn delete_file_history(&self, file_id: i64) -> Result<(), String> {
         let conn = self.lock_conn()?;
@@ -958,6 +1033,57 @@ fn sidecar_path(db_path: &Path, suffix: &str) -> PathBuf {
 
 fn file_size_or_zero(path: &Path) -> u64 {
     fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
+fn read_pref_string_list(
+    conn: &Connection,
+    key: &str,
+    max_len: usize,
+) -> Result<Vec<String>, String> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_prefs WHERE key = ?1",
+            params![key],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+
+    let Some(json) = raw else {
+        return Ok(Vec::new());
+    };
+
+    let parsed: Vec<String> = serde_json::from_str(&json).unwrap_or_default();
+    let mut deduped = Vec::with_capacity(parsed.len().min(max_len));
+    for item in parsed {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let normalized = HistoryStore::normalize_path(trimmed);
+        if !normalized.is_empty() && !deduped.contains(&normalized) {
+            deduped.push(normalized);
+            if deduped.len() >= max_len {
+                break;
+            }
+        }
+    }
+    Ok(deduped)
+}
+
+fn write_pref_string_list(
+    conn: &Connection,
+    key: &str,
+    values: &[String],
+) -> Result<(), String> {
+    let json = serde_json::to_string(values).map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO app_prefs (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, json],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 fn read_settings_from_conn(conn: &Connection) -> Result<HistorySettings, String> {
@@ -1714,5 +1840,65 @@ mod tests {
             assert!(!is_path_on_unmounted_volume(Path::new(missing_vol_path)));
             assert!(!is_path_on_unmounted_volume(Path::new(local_path)));
         }
+    }
+
+    #[test]
+    fn test_recents_add_dedups_moves_front_and_caps() {
+        let dir = tempdir().unwrap();
+        let store = HistoryStore::open(dir.path().join("history.db")).unwrap();
+
+        assert_eq!(
+            store.get_recents().unwrap(),
+            RecentEntries {
+                files: vec![],
+                workspaces: vec![],
+            }
+        );
+
+        for i in 1..=12 {
+            store
+                .add_recent("file", &format!("/tmp/docs/file-{i}.md"))
+                .unwrap();
+        }
+        let after_dup_file = store.add_recent("file", "/tmp/docs/file-5.md").unwrap();
+        assert_eq!(after_dup_file.files.len(), 10);
+        assert_eq!(after_dup_file.files[0], "/tmp/docs/file-5.md");
+        assert_eq!(after_dup_file.files[1], "/tmp/docs/file-12.md");
+        assert_eq!(
+            after_dup_file
+                .files
+                .iter()
+                .filter(|p| p.as_str() == "/tmp/docs/file-5.md")
+                .count(),
+            1
+        );
+
+        for i in 1..=7 {
+            store
+                .add_recent("workspace", &format!("/tmp/ws/project-{i}/"))
+                .unwrap();
+        }
+        let after_dup_ws = store
+            .add_recent("workspace", "/tmp/ws/project-4")
+            .unwrap();
+        assert_eq!(after_dup_ws.workspaces.len(), 5);
+        assert_eq!(after_dup_ws.workspaces[0], "/tmp/ws/project-4");
+        assert_eq!(after_dup_ws.workspaces[1], "/tmp/ws/project-7");
+        assert_eq!(
+            after_dup_ws
+                .workspaces
+                .iter()
+                .filter(|p| p.as_str() == "/tmp/ws/project-4")
+                .count(),
+            1
+        );
+
+        let fetched = store.get_recents().unwrap();
+        assert_eq!(fetched, after_dup_ws);
+
+        let cleared = store.clear_recents().unwrap();
+        assert!(cleared.files.is_empty());
+        assert!(cleared.workspaces.is_empty());
+        assert_eq!(store.get_recents().unwrap(), cleared);
     }
 }

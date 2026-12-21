@@ -1,3 +1,5 @@
+use crate::history_store::RecentEntries;
+use std::path::Path;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
@@ -15,7 +17,109 @@ pub fn resolve_quit_action(has_main_window: bool) -> QuitAction {
     }
 }
 
-pub fn build_app_menu(app: &AppHandle, is_english: bool) -> Result<Menu<Wry>, tauri::Error> {
+pub fn recent_item_label(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(path)
+        .to_string()
+}
+
+fn build_open_recent_submenu(
+    app: &AppHandle,
+    is_english: bool,
+    recents: &RecentEntries,
+) -> Result<Submenu<Wry>, tauri::Error> {
+    let submenu = Submenu::new(
+        app,
+        if is_english { "Open Recent" } else { "Son Açılanlar" },
+        true,
+    )?;
+
+    let is_empty = recents.files.is_empty() && recents.workspaces.is_empty();
+    if is_empty {
+        let empty_item = MenuItem::with_id(
+            app,
+            "recent-empty",
+            if is_english {
+                "No Recent Items"
+            } else {
+                "Son Açılan Öğe Yok"
+            },
+            false,
+            None::<&str>,
+        )?;
+        submenu.append(&empty_item)?;
+    } else {
+        if !recents.files.is_empty() {
+            let files_header = MenuItem::with_id(
+                app,
+                "recent-files-header",
+                if is_english { "Documents" } else { "Belgeler" },
+                false,
+                None::<&str>,
+            )?;
+            submenu.append(&files_header)?;
+            for (idx, file_path) in recents.files.iter().enumerate() {
+                let item = MenuItem::with_id(
+                    app,
+                    format!("recent-file:{idx}"),
+                    recent_item_label(file_path),
+                    true,
+                    None::<&str>,
+                )?;
+                submenu.append(&item)?;
+            }
+        }
+
+        if !recents.workspaces.is_empty() {
+            if !recents.files.is_empty() {
+                submenu.append(&PredefinedMenuItem::separator(app)?)?;
+            }
+            let ws_header = MenuItem::with_id(
+                app,
+                "recent-workspaces-header",
+                if is_english { "Folders" } else { "Klasörler" },
+                false,
+                None::<&str>,
+            )?;
+            submenu.append(&ws_header)?;
+            for (idx, ws_path) in recents.workspaces.iter().enumerate() {
+                let item = MenuItem::with_id(
+                    app,
+                    format!("recent-workspace:{idx}"),
+                    recent_item_label(ws_path),
+                    true,
+                    None::<&str>,
+                )?;
+                submenu.append(&item)?;
+            }
+        }
+    }
+
+    submenu.append(&PredefinedMenuItem::separator(app)?)?;
+    let clear_item = MenuItem::with_id(
+        app,
+        "clear-recents",
+        if is_english {
+            "Clear Recent"
+        } else {
+            "Son Açılanları Temizle"
+        },
+        !is_empty,
+        None::<&str>,
+    )?;
+    submenu.append(&clear_item)?;
+
+    Ok(submenu)
+}
+
+pub fn build_app_menu(
+    app: &AppHandle,
+    is_english: bool,
+    recents: &RecentEntries,
+) -> Result<Menu<Wry>, tauri::Error> {
     let app_menu = Submenu::with_items(
         app,
         "OpenMD",
@@ -35,6 +139,8 @@ pub fn build_app_menu(app: &AppHandle, is_english: bool) -> Result<Menu<Wry>, ta
         ],
     )?;
 
+    let open_recent_submenu = build_open_recent_submenu(app, is_english, recents)?;
+
     let file_menu = Submenu::with_items(
         app,
         if is_english { "File" } else { "Dosya" },
@@ -43,6 +149,7 @@ pub fn build_app_menu(app: &AppHandle, is_english: bool) -> Result<Menu<Wry>, ta
             &MenuItem::with_id(app, "new-file", if is_english { "New Document" } else { "Yeni Belge" }, true, Some("CmdOrCtrl+N"))?,
             &MenuItem::with_id(app, "open-file", if is_english { "Open File..." } else { "Dosya Aç..." }, true, Some("CmdOrCtrl+O"))?,
             &MenuItem::with_id(app, "open-folder", if is_english { "Open Folder..." } else { "Klasör Aç..." }, true, Some("CmdOrCtrl+Shift+O"))?,
+            &open_recent_submenu,
             &MenuItem::with_id(app, "close-workspace", if is_english { "Close Workspace" } else { "Çalışma Alanını Kapat" }, true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "save-file", if is_english { "Save" } else { "Kaydet" }, true, Some("CmdOrCtrl+S"))?,

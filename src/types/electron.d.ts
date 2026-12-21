@@ -134,6 +134,11 @@ export interface AppDiagnostics {
   version: string;
 }
 
+export interface RecentEntries {
+  files: string[];
+  workspaces: string[];
+}
+
 export interface ElectronAPI {
   readFile: (filePath: string) => Promise<string>;
   writeFile: (filePath: string, content: string, saveSource?: SaveSource) => Promise<boolean>;
@@ -167,6 +172,11 @@ export interface ElectronAPI {
   onMenuCommand: (callback: (command: string) => void) => () => void;
   onWindowClosing: (callback: () => void) => () => void;
   onFileDrop?: (callback: (paths: string[]) => void) => () => void;
+  consumePendingOpenedFiles?: () => Promise<string[]>;
+  onOpenFiles?: (callback: (paths: string[]) => void) => () => void;
+  recentsGet?: () => Promise<RecentEntries>;
+  recentsAdd?: (kind: 'file' | 'workspace', path: string) => Promise<RecentEntries>;
+  recentsClear?: () => Promise<RecentEntries>;
   historyGetSettings: () => Promise<HistorySettings>;
   historyUpdateSettings: (settings: HistorySettings) => Promise<HistorySettings>;
   historyListSnapshots: (filePath: string) => Promise<SnapshotSummary[]>;
