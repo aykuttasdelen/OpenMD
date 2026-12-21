@@ -10,14 +10,37 @@ export interface MdxPreprocessResult {
 }
 
 const IMPORT_START_RE = /^import(?:\s+|\{|\*|['"])/;
-const EXPORT_START_RE = /^export(?:\s+|\{|\*)/;
-const PASCAL_OPEN_RE = /^<([A-Z][A-Za-z0-9_.]*)(?=[\s/>])/;
+const EXPORT_START_RE =
+  /^export(?:\s+(?:default|const|let|var|function|async\s+function|class|type|interface|enum)\b|\s*[\{*])/;
+const PASCAL_OPEN_RE = /^<([A-Z][A-Za-z0-9_.]*)(?=[\s/>]|$)/;
 const PASCAL_CLOSE_RE = /^<\/([A-Z][A-Za-z0-9_.]*)\s*>/;
+const FENCE_RE = /^(`{3,}|~{3,})/;
+const MAX_MULTILINE_STMT_LINES = 16;
+const MAX_MULTILINE_TAG_LINES = 32;
 
-function updateDelimDepth(
-  line: string,
-  state: { brace: number; paren: number; bracket: number }
-): void {
+interface DelimState {
+  brace: number;
+  paren: number;
+  bracket: number;
+}
+
+interface TagScanState {
+  quote: '"' | "'" | null;
+  braceDepth: number;
+  inBraceQuote: '"' | "'" | '`' | null;
+  escaped: boolean;
+}
+
+function createTagScanState(): TagScanState {
+  return {
+    quote: null,
+    braceDepth: 0,
+    inBraceQuote: null,
+    escaped: false,
+  };
+}
+
+function updateDelimDepth(line: string, state: DelimState): void {
   let quote: '"' | "'" | '`' | null = null;
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
@@ -52,7 +75,7 @@ function isImportComplete(chunk: string): boolean {
   if (/^import\s+['"][^'"]+['"]\s*;?$/.test(trimmed)) {
     return true;
   }
-  const depth = { brace: 0, paren: 0, bracket: 0 };
+  const depth: DelimState = { brace: 0, paren: 0, bracket: 0 };
   updateDelimDepth(trimmed, depth);
   if (depth.brace > 0 || depth.paren > 0 || depth.bracket > 0) {
     return false;
@@ -64,52 +87,97 @@ function isImportComplete(chunk: string): boolean {
 }
 
 function isExportComplete(chunk: string): boolean {
-  const depth = { brace: 0, paren: 0, bracket: 0 };
+  const depth: DelimState = { brace: 0, paren: 0, bracket: 0 };
   updateDelimDepth(chunk, depth);
   return depth.brace === 0 && depth.paren === 0 && depth.bracket === 0;
 }
 
-function findTagEnd(text: string, startIdx: number): number {
+function tryConsumeMultilineStatement(
+  lines: string[],
+  startIdx: number,
+  firstTrimmed: string,
+  isCompleteFn: (chunk: string) => boolean
+): { statement: string; endIdx: number } | null {
+  const stmtLines = [firstTrimmed];
+  const depth: DelimState = { brace: 0, paren: 0, bracket: 0 };
+  updateDelimDepth(firstTrimmed, depth);
+
+  let endIdx = startIdx;
+  while (!isCompleteFn(stmtLines.join('\n'))) {
+    if (stmtLines.length >= MAX_MULTILINE_STMT_LINES || endIdx + 1 >= lines.length) {
+      return null;
+    }
+    const nextTrimmed = lines[endIdx + 1].trim();
+    if (FENCE_RE.test(nextTrimmed)) {
+      return null;
+    }
+    const balanced = depth.brace === 0 && depth.paren === 0 && depth.bracket === 0;
+    if (nextTrimmed === '' && balanced) {
+      return null;
+    }
+    endIdx++;
+    stmtLines.push(nextTrimmed);
+    updateDelimDepth(nextTrimmed, depth);
+  }
+
+  return {
+    statement: stmtLines.join(' ').replace(/\s+/g, ' ').trim(),
+    endIdx,
+  };
+}
+
+/**
+ * Incrementally scans a line slice for a JSX tag terminator (`>` or `/>`),
+ * mutating `state` so multi-line tags are scanned in O(N) total time.
+ */
+function scanTagSlice(text: string, startIdx: number, state: TagScanState): number {
   let i = startIdx;
-  let quote: '"' | "'" | null = null;
-  let braceDepth = 0;
 
   while (i < text.length) {
     const ch = text[i];
-    if (quote) {
-      if (ch === '\\' && i + 1 < text.length) {
-        i += 2;
-        continue;
-      }
-      if (ch === quote) {
-        quote = null;
+
+    if (state.quote) {
+      if (state.escaped) {
+        state.escaped = false;
+      } else if (ch === '\\') {
+        state.escaped = true;
+      } else if (ch === state.quote) {
+        state.quote = null;
       }
       i++;
       continue;
     }
-    if (braceDepth > 0) {
-      if (ch === '"' || ch === "'" || ch === '`') {
-        const innerQuote = ch;
-        i++;
-        while (i < text.length && text[i] !== innerQuote) {
-          if (text[i] === '\\' && i + 1 < text.length) i++;
-          i++;
+
+    if (state.braceDepth > 0) {
+      if (state.inBraceQuote) {
+        if (state.escaped) {
+          state.escaped = false;
+        } else if (ch === '\\') {
+          state.escaped = true;
+        } else if (ch === state.inBraceQuote) {
+          state.inBraceQuote = null;
         }
         i++;
         continue;
       }
-      if (ch === '{') braceDepth++;
-      else if (ch === '}') braceDepth--;
+      if (ch === '"' || ch === "'" || ch === '`') {
+        state.inBraceQuote = ch;
+        i++;
+        continue;
+      }
+      if (ch === '{') state.braceDepth++;
+      else if (ch === '}') state.braceDepth--;
       i++;
       continue;
     }
+
     if (ch === '"' || ch === "'") {
-      quote = ch;
+      state.quote = ch;
       i++;
       continue;
     }
     if (ch === '{') {
-      braceDepth++;
+      state.braceDepth++;
       i++;
       continue;
     }
@@ -188,7 +256,11 @@ function processInlineText(
 
       const openMatch = slice.match(PASCAL_OPEN_RE);
       if (openMatch) {
-        const tagEnd = findTagEnd(line, i + 1 + openMatch[1].length);
+        const tagEnd = scanTagSlice(
+          line,
+          i + 1 + openMatch[1].length,
+          createTagScanState()
+        );
         if (tagEnd !== -1) {
           componentSet.add(openMatch[1]);
           strippedSomething = true;
@@ -203,6 +275,21 @@ function processInlineText(
   }
 
   return { text: out, strippedSomething };
+}
+
+function emitProcessedLine(
+  line: string,
+  rawFallback: string,
+  outputLines: string[],
+  componentSet: Set<string>,
+  commentState: { inJsxComment: boolean }
+): void {
+  const hadContent = line.trim().length > 0;
+  const processed = processInlineText(line, componentSet, commentState);
+  if (processed.strippedSomething && hadContent && processed.text.trim() === '') {
+    return;
+  }
+  outputLines.push(processed.strippedSomething ? processed.text : rawFallback);
 }
 
 /**
@@ -234,7 +321,7 @@ export function preprocessMdxForPreview(
     const trimmed = lineNoCr.trim();
 
     if (!inCodeBlock) {
-      const matchFence = trimmed.match(/^(`{3,}|~{3,})/);
+      const matchFence = trimmed.match(FENCE_RE);
       if (matchFence) {
         const fence = matchFence[1];
         const rest = trimmed.slice(fence.length);
@@ -247,7 +334,7 @@ export function preprocessMdxForPreview(
         continue;
       }
     } else {
-      const matchClose = trimmed.match(/^(`{3,}|~{3,})/);
+      const matchClose = trimmed.match(FENCE_RE);
       if (
         matchClose &&
         matchClose[1][0] === activeFenceChar &&
@@ -263,60 +350,71 @@ export function preprocessMdxForPreview(
     }
 
     if (!commentState.inJsxComment) {
-      // Top-level import statement
+      // Top-level import statement (fall back to regular markdown if incomplete)
       if (IMPORT_START_RE.test(trimmed)) {
-        const stmtLines = [trimmed];
-        while (!isImportComplete(stmtLines.join('\n')) && i + 1 < lines.length) {
-          const nextTrimmed = lines[i + 1].trim();
-          if (/^(`{3,}|~{3,})/.test(nextTrimmed)) break;
-          i++;
-          stmtLines.push(nextTrimmed);
+        const consumed = tryConsumeMultilineStatement(lines, i, trimmed, isImportComplete);
+        if (consumed) {
+          imports.push(consumed.statement);
+          i = consumed.endIdx;
+          continue;
         }
-        imports.push(stmtLines.join(' ').replace(/\s+/g, ' ').trim());
-        continue;
       }
 
-      // Top-level export statement
+      // Top-level export statement (fall back to regular markdown if incomplete)
       if (EXPORT_START_RE.test(trimmed)) {
-        const stmtLines = [trimmed];
-        while (!isExportComplete(stmtLines.join('\n')) && i + 1 < lines.length) {
-          const nextTrimmed = lines[i + 1].trim();
-          if (/^(`{3,}|~{3,})/.test(nextTrimmed)) break;
-          i++;
-          stmtLines.push(nextTrimmed);
+        const consumed = tryConsumeMultilineStatement(lines, i, trimmed, isExportComplete);
+        if (consumed) {
+          exports.push(consumed.statement);
+          i = consumed.endIdx;
+          continue;
         }
-        exports.push(stmtLines.join(' ').replace(/\s+/g, ' ').trim());
-        continue;
       }
     }
 
-    // Handle multi-line JSX opening tag like:
-    // <Chart
-    //   data={[1, 2]}
-    // />
+    // Handle multi-line JSX opening tag incrementally in O(N) time
     const startTrimmed = lineNoCr.trimStart();
     if (!commentState.inJsxComment && startTrimmed.startsWith('<')) {
       const openMatch = startTrimmed.match(PASCAL_OPEN_RE);
       if (openMatch) {
         const leadingLen = lineNoCr.length - startTrimmed.length;
-        const inlineTagEnd = findTagEnd(lineNoCr, leadingLen + 1 + openMatch[1].length);
+        const tagState = createTagScanState();
+        const inlineTagEnd = scanTagSlice(
+          lineNoCr,
+          leadingLen + 1 + openMatch[1].length,
+          tagState
+        );
         if (inlineTagEnd === -1) {
           let j = i + 1;
-          let combined = lineNoCr;
-          let foundEnd = -1;
-          while (j < lines.length) {
+          let foundEndOnLine = -1;
+          while (j < lines.length && j - i < MAX_MULTILINE_TAG_LINES) {
             const nextLine = lines[j].endsWith('\r') ? lines[j].slice(0, -1) : lines[j];
-            if (/^(`{3,}|~{3,})/.test(nextLine.trim())) break;
-            combined += '\n' + nextLine;
-            foundEnd = findTagEnd(combined, leadingLen + 1 + openMatch[1].length);
-            if (foundEnd !== -1) break;
+            const nextTrimmed = nextLine.trim();
+            if (FENCE_RE.test(nextTrimmed)) {
+              break;
+            }
+            if (
+              nextTrimmed === '' &&
+              tagState.braceDepth === 0 &&
+              tagState.quote === null &&
+              tagState.inBraceQuote === null
+            ) {
+              break;
+            }
+            foundEndOnLine = scanTagSlice(nextLine, 0, tagState);
+            if (foundEndOnLine !== -1) {
+              break;
+            }
             j++;
           }
-          if (foundEnd !== -1) {
+
+          if (foundEndOnLine !== -1) {
             componentSet.add(openMatch[1]);
-            const remainder = combined.slice(foundEnd).trim();
-            if (remainder) {
-              outputLines.push(remainder);
+            const closingLine = lines[j].endsWith('\r') ? lines[j].slice(0, -1) : lines[j];
+            const remainder = closingLine.slice(foundEndOnLine);
+            if (remainder.trim().length > 0) {
+              for (const remLine of remainder.split('\n')) {
+                emitProcessedLine(remLine, remLine, outputLines, componentSet, commentState);
+              }
             }
             i = j;
             continue;
@@ -325,13 +423,7 @@ export function preprocessMdxForPreview(
       }
     }
 
-    const hadContent = trimmed.length > 0;
-    const processed = processInlineText(lineNoCr, componentSet, commentState);
-    if (processed.strippedSomething && hadContent && processed.text.trim() === '') {
-      continue;
-    }
-
-    outputLines.push(processed.strippedSomething ? processed.text : rawLine);
+    emitProcessedLine(lineNoCr, rawLine, outputLines, componentSet, commentState);
   }
 
   // Collapse runs of 3+ blank lines outside code blocks to at most 2 newlines (1 blank line)
@@ -344,7 +436,7 @@ export function preprocessMdxForPreview(
   for (const line of outputLines) {
     const trimmed = line.trim();
     if (!outInCode) {
-      const matchFence = trimmed.match(/^(`{3,}|~{3,})/);
+      const matchFence = trimmed.match(FENCE_RE);
       if (matchFence) {
         const fence = matchFence[1];
         if (!trimmed.slice(fence.length).includes(fence)) {
@@ -369,7 +461,7 @@ export function preprocessMdxForPreview(
       }
       collapsedLines.push(line);
     } else {
-      const matchClose = trimmed.match(/^(`{3,}|~{3,})/);
+      const matchClose = trimmed.match(FENCE_RE);
       if (
         matchClose &&
         matchClose[1][0] === outFenceChar &&

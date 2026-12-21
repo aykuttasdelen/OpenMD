@@ -1701,6 +1701,57 @@ export const example = true
   assert(!mdxRes.summary.components.includes('Tag'), 'JSX tags inside fenced code blocks must not enter summary.components');
   assert(!mdxRes.summary.components.includes('InlineExample'), 'JSX tags inside inline code must not enter summary.components');
 
+  // 6b. Live-editing incomplete import/export does not swallow remainder of document
+  const incompleteImportRes = preprocessMdxForPreview(
+    'import { Chart\n\n# Real Heading\n\nBody text\n',
+    true
+  );
+  assert(
+    incompleteImportRes.markdown.includes('# Real Heading') && incompleteImportRes.markdown.includes('Body text'),
+    'Incomplete import must NOT swallow subsequent headings or body text'
+  );
+  assert.strictEqual(
+    incompleteImportRes.summary,
+    null,
+    'Incomplete import must not be recorded in summary.imports'
+  );
+
+  // 6c. Multi-line JSX opening tag with trailing JSX/comment on closing line
+  const multilineJsxRes = preprocessMdxForPreview(
+    '<Callout\n  type="note"\n>Hello <Badge /> {/* note */}</Callout>\n',
+    true
+  );
+  assert(multilineJsxRes.summary !== null, 'Multi-line JSX must produce summary');
+  assert.deepStrictEqual(
+    multilineJsxRes.summary.components,
+    ['Callout', 'Badge'],
+    'Multi-line JSX closing line must record both Callout and trailing Badge'
+  );
+  assert(
+    multilineJsxRes.markdown.includes('Hello') &&
+      !multilineJsxRes.markdown.includes('<Callout') &&
+      !multilineJsxRes.markdown.includes('type="note"') &&
+      !multilineJsxRes.markdown.includes('<Badge') &&
+      !multilineJsxRes.markdown.includes('{/* note */}') &&
+      !multilineJsxRes.markdown.includes('</Callout>'),
+    'Multi-line JSX closing line remainder must be processed to strip tags and JSX comments'
+  );
+
+  // 6d. Unclosed multi-line JSX tag does not swallow subsequent headings and runs linearly
+  const unclosedJsxRes = preprocessMdxForPreview(
+    '<BrokenComponent\n  foo="bar"\n\n# Still Visible\n',
+    true
+  );
+  assert(
+    unclosedJsxRes.markdown.includes('# Still Visible'),
+    'Unclosed multi-line JSX tag must not swallow subsequent heading'
+  );
+  assert.strictEqual(
+    unclosedJsxRes.summary,
+    null,
+    'Unclosed multi-line JSX tag must not record BrokenComponent in summary'
+  );
+
   // 7. renderMarkdownForExport: frontmatter renders .frontmatter-card and excludes raw title: ... from body flow
   const exportedFmHtml = await renderMarkdownForExport(
     `---\ntitle: Release Notes\ndraft: false\ntags: [v1, macOS]\n---\n\n# Overview\n\nAll good.\n`
