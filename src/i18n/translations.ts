@@ -78,6 +78,11 @@ export const translations: Record<Language, Translations> = {
     'preview.diagramError': 'Diyagram çizilemedi',
     'preview.copy': 'Kopyala',
     'preview.copied': 'Kopyalandı',
+    'preview.calloutNote': 'Not',
+    'preview.calloutTip': 'İpucu',
+    'preview.calloutImportant': 'Önemli',
+    'preview.calloutWarning': 'Uyarı',
+    'preview.calloutCaution': 'Dikkat',
 
     // TabBar
     'tabbar.close': 'Sekmeyi Kapat',
@@ -352,6 +357,11 @@ export const translations: Record<Language, Translations> = {
     'preview.diagramError': 'Could not render diagram',
     'preview.copy': 'Copy',
     'preview.copied': 'Copied',
+    'preview.calloutNote': 'Note',
+    'preview.calloutTip': 'Tip',
+    'preview.calloutImportant': 'Important',
+    'preview.calloutWarning': 'Warning',
+    'preview.calloutCaution': 'Caution',
 
     // TabBar
     'tabbar.close': 'Close Tab',

@@ -379,17 +379,28 @@ export function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
-export function generateStandaloneHTML(title: string, renderedHTML: string): string {
+export interface StandaloneHTMLOptions {
+  katexCss?: string;
+  lang?: 'tr' | 'en';
+}
+
+export function generateStandaloneHTML(
+  title: string,
+  renderedHTML: string,
+  options?: StandaloneHTMLOptions
+): string {
+  const htmlLang = options?.lang === 'en' ? 'en' : 'tr';
+  const safeKatexCss = options?.katexCss
+    ? options.katexCss.replace(/<\/style/gi, '<\\/style')
+    : '';
+  const katexStyleTag = safeKatexCss ? `\n  <style>\n${safeKatexCss}\n  </style>` : '';
+
   return `<!DOCTYPE html>
-<html lang="tr">
+<html lang="${htmlLang}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${escapeHtml(title)}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css">
+  <title>${escapeHtml(title)}</title>${katexStyleTag}
   <style>
     body {
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { X, FileCode, Printer, Check, Copy, FolderOpen } from 'lucide-react';
-import { generateStandaloneHTML, escapeHtml } from '../utils/markdownUtils';
+import { generateStandaloneHTML, hasMathSyntax } from '../utils/markdownUtils';
 import { useTranslation } from '../i18n/LanguageContext';
 
 interface ExportModalProps {
@@ -9,16 +9,20 @@ interface ExportModalProps {
   documentTitle: string;
   markdownContent: string;
   defaultDir?: string | null;
+  baseDir?: string;
 }
+
+const HAS_MERMAID_FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})\s*mermaid\b/im;
 
 export const ExportModal: React.FC<ExportModalProps> = ({
   isOpen,
   onClose,
   documentTitle,
   markdownContent,
-  defaultDir
+  defaultDir,
+  baseDir
 }) => {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const [copiedHTML, setCopiedHTML] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [status, setStatus] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
@@ -34,21 +38,58 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   if (!isOpen) return null;
 
-  const getRenderedInnerHTML = () => {
-    const previewEl = document.querySelector('.preview-content');
-    if (previewEl) {
-      const clone = previewEl.cloneNode(true) as HTMLElement;
-      clone.querySelectorAll('.copy-code-btn').forEach(el => el.remove());
-      return clone.innerHTML;
+  const getRenderedInnerHTML = async () => {
+    const { renderMarkdownForExport } = await import('../utils/exportRenderer');
+    const readImageBase64 = window.electronAPI?.readImageBase64;
+    let renderMermaid: ((code: string) => Promise<string>) | undefined;
+
+    if (HAS_MERMAID_FENCE_RE.test(markdownContent)) {
+      const mermaidMod = await import('mermaid');
+      const mermaid = mermaidMod.default;
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: 'default',
+        securityLevel: 'strict',
+      });
+      renderMermaid = async (code: string) => {
+        const id = `export-mermaid-${Math.random().toString(36).slice(2, 9)}`;
+        const result = await mermaid.render(id, code);
+        return result.svg;
+      };
     }
-    return `<pre>${escapeHtml(markdownContent)}</pre>`;
+
+    return renderMarkdownForExport(markdownContent, {
+      baseDir: baseDir || defaultDir || undefined,
+      inlineLocalImages: Boolean(readImageBase64),
+      readImageBase64,
+      renderMermaid,
+      calloutLabels: {
+        NOTE: t('preview.calloutNote'),
+        TIP: t('preview.calloutTip'),
+        IMPORTANT: t('preview.calloutImportant'),
+        WARNING: t('preview.calloutWarning'),
+        CAUTION: t('preview.calloutCaution'),
+      },
+    });
+  };
+
+  const getStandaloneExportHTML = async () => {
+    const innerHTML = await getRenderedInnerHTML();
+    let katexCss: string | undefined;
+    if (hasMathSyntax(markdownContent)) {
+      const cssMod = await import('katex/dist/katex.min.css?raw');
+      katexCss = cssMod.default;
+    }
+    return generateStandaloneHTML(documentTitle, innerHTML, {
+      katexCss,
+      lang: language,
+    });
   };
 
   const handleExportHTML = async () => {
     try {
       setExporting(true);
-      const innerHTML = getRenderedInnerHTML();
-      const fullHTML = generateStandaloneHTML(documentTitle, innerHTML);
+      const fullHTML = await getStandaloneExportHTML();
 
       if (window.electronAPI) {
         const defaultName = `${documentTitle.replace(/\.mdx?$/i, '')}.html`;
@@ -80,8 +121,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const handleExportPDF = async () => {
     try {
       setExporting(true);
-      const innerHTML = getRenderedInnerHTML();
-      const fullHTML = generateStandaloneHTML(documentTitle, innerHTML);
+      const fullHTML = await getStandaloneExportHTML();
 
       if (window.electronAPI) {
         const defaultName = `${documentTitle.replace(/\.mdx?$/i, '')}.pdf`;
@@ -98,11 +138,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
   };
 
-  const handleCopyRenderedHTML = () => {
-    const innerHTML = getRenderedInnerHTML();
-    navigator.clipboard.writeText(innerHTML);
-    setCopiedHTML(true);
-    setTimeout(() => setCopiedHTML(false), 2000);
+  const handleCopyRenderedHTML = async () => {
+    try {
+      setExporting(true);
+      const innerHTML = await getRenderedInnerHTML();
+      await navigator.clipboard.writeText(innerHTML);
+      setCopiedHTML(true);
+      setTimeout(() => setCopiedHTML(false), 2000);
+    } catch (err: any) {
+      setStatus({ kind: 'error', text: t('export.error', { error: err.message }) });
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handleCopyMarkdown = () => {
@@ -246,6 +293,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <button 
               className="btn-secondary" 
               onClick={handleCopyRenderedHTML}
+              disabled={exporting}
               style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
             >
               {copiedHTML ? <Check size={14} color="#10b981" /> : <Copy size={14} />}

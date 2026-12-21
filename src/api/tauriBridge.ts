@@ -189,21 +189,63 @@ export const tauriAPI = {
       document.body.appendChild(printFrame);
 
       let printed = false;
+      let cleaned = false;
+      let frameWindowRef: Window | null = null;
+      let fallbackPrintTimer: ReturnType<typeof setTimeout> | null = null;
+      let focusCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+      let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const onParentFocus = () => {
+        if (!printed || cleaned || focusCleanupTimer !== null) return;
+        focusCleanupTimer = setTimeout(cleanup, 500);
+      };
+
       const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        if (fallbackPrintTimer !== null) {
+          clearTimeout(fallbackPrintTimer);
+          fallbackPrintTimer = null;
+        }
+        if (focusCleanupTimer !== null) {
+          clearTimeout(focusCleanupTimer);
+          focusCleanupTimer = null;
+        }
+        if (safetyTimer !== null) {
+          clearTimeout(safetyTimer);
+          safetyTimer = null;
+        }
+        window.removeEventListener('focus', onParentFocus);
+        if (frameWindowRef) {
+          try {
+            frameWindowRef.removeEventListener('afterprint', cleanup);
+          } catch {
+            // Frame may already be detached
+          }
+          frameWindowRef = null;
+        }
         if (printFrame.parentNode) {
           printFrame.parentNode.removeChild(printFrame);
         }
       };
 
       const doPrint = () => {
-        if (printed) return;
+        if (printed || cleaned) return;
         printed = true;
-        const frameWindow = printFrame.contentWindow;
-        if (frameWindow) {
-          frameWindow.addEventListener('afterprint', cleanup);
-          frameWindow.focus();
-          frameWindow.print();
+        if (fallbackPrintTimer !== null) {
+          clearTimeout(fallbackPrintTimer);
+          fallbackPrintTimer = null;
         }
+        const frameWindow = printFrame.contentWindow;
+        if (!frameWindow) {
+          cleanup();
+          return;
+        }
+        frameWindowRef = frameWindow;
+        frameWindow.addEventListener('afterprint', cleanup);
+        frameWindow.focus();
+        frameWindow.print();
+        window.addEventListener('focus', onParentFocus);
       };
 
       printFrame.onload = () => {
@@ -212,11 +254,11 @@ export const tauriAPI = {
 
       printFrame.srcdoc = contentToPrint;
 
-      setTimeout(() => {
+      fallbackPrintTimer = setTimeout(() => {
         doPrint();
       }, 500);
 
-      setTimeout(cleanup, 2000);
+      safetyTimer = setTimeout(cleanup, 120_000);
 
       return true;
     }

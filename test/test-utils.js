@@ -20,6 +20,7 @@ import {
   getNextUntitledTitle,
   hasMathSyntax
 } from '../src/utils/markdownUtils.ts';
+import { renderMarkdownForExport } from '../src/utils/exportRenderer.ts';
 
 console.log('--- Testing Markdown Utilities ---');
 
@@ -60,11 +61,16 @@ assert.strictEqual(stats.readingTime, 1, 'Reading time should be at least 1 min'
 console.log('✓ calculateStats test passed');
 
 // Test 3: generateStandaloneHTML
-const html = generateStandaloneHTML('Test Belgesi', '<p>Merhaba Dünya</p>');
+const html = generateStandaloneHTML('Test Belgesi', '<p>Merhaba Dünya</p>', {
+  katexCss: '.katex{display:inline}',
+  lang: 'tr'
+});
 assert(html.includes('<!DOCTYPE html>'), 'HTML must include DOCTYPE');
 assert(html.includes('<title>Test Belgesi</title>'), 'HTML must include title');
 assert(html.includes('Merhaba Dünya'), 'HTML must include body content');
-assert(html.includes('katex.min.css'), 'HTML must include KaTeX styles');
+assert(html.includes('.katex{display:inline}'), 'HTML must inline provided KaTeX CSS');
+assert(!html.includes('fonts.googleapis.com'), 'HTML must not reference fonts.googleapis.com');
+assert(!html.includes('cdn.jsdelivr.net'), 'HTML must not reference cdn.jsdelivr.net');
 assert(html.includes('.callout-note'), 'HTML must include callout styles');
 assert(html.includes('.copy-code-btn'), 'HTML must include copy button print rules');
 assert.strictEqual(
@@ -74,6 +80,14 @@ assert.strictEqual(
 );
 const xssHtml = generateStandaloneHTML('</title><script>alert(1)</script>', '<p>Safe</p>');
 assert(!xssHtml.includes('</title><script>alert(1)</script>'), 'generateStandaloneHTML must escape title');
+const enHtml = generateStandaloneHTML('Doc', '<p>Hi</p>', {
+  katexCss: '.katex{display:inline}',
+  lang: 'en'
+});
+assert(enHtml.includes('<html lang="en">'), 'HTML must respect lang option');
+assert(enHtml.includes('.katex{display:inline}'), 'English HTML must inline provided KaTeX CSS');
+assert(!enHtml.includes('fonts.googleapis.com'), 'English HTML must not reference fonts.googleapis.com');
+assert(!enHtml.includes('cdn.jsdelivr.net'), 'English HTML must not reference cdn.jsdelivr.net');
 console.log('✓ generateStandaloneHTML test passed');
 
 // Test 1b: extractOutline with nested code fences
@@ -911,6 +925,48 @@ assert(/import\(\s*['"]remark-math['"]\s*\)/.test(previewSource), 'Preview.tsx m
 assert(/import\(\s*['"]rehype-katex['"]\s*\)/.test(previewSource), 'Preview.tsx must dynamically import rehype-katex');
 assert(/import\(\s*['"]katex\/dist\/katex\.min\.css['"]\s*\)/.test(previewSource), 'Preview.tsx must dynamically import katex CSS');
 console.log('✓ Offline fonts & lazy Mermaid/KaTeX source guards test passed');
+
+// Test 24: Mode-independent offline export renderer (Node, no DOM)
+const exportedHtml = await renderMarkdownForExport(
+  '# Title\n\n> [!NOTE]\n> Hello\n\nInline $E = mc^2$\n\n[Bad](javascript:alert(1))'
+);
+assert(exportedHtml.includes('<h1>Title</h1>'), 'Export renderer must render h1 heading');
+assert(exportedHtml.includes('callout-note'), 'Export renderer must render callout-note div');
+assert(exportedHtml.includes('class="katex"'), 'Export renderer must render KaTeX markup');
+assert(!exportedHtml.includes('<pre># Title'), 'Export renderer must not fall back to escaped <pre> markdown');
+assert(!/javascript:/i.test(exportedHtml), 'Export renderer must strip javascript: URLs');
+
+const exportedWithExtras = await renderMarkdownForExport(
+  '![Local](assets/pic.png)\n\n```mermaid\ngraph TD;\nA-->B;\n```',
+  {
+    baseDir: '/docs',
+    inlineLocalImages: true,
+    readImageBase64: async (src, baseDir) => {
+      assert.strictEqual(src, 'assets/pic.png');
+      assert.strictEqual(baseDir, '/docs');
+      return 'data:image/png;base64,iVBORw0KGgo=';
+    },
+    renderMermaid: async (code) => {
+      assert(code.includes('A-->B;'));
+      return '<svg class="mock-mermaid"><text>A-&gt;B</text></svg>';
+    },
+  }
+);
+assert(
+  exportedWithExtras.includes('src="data:image/png;base64,iVBORw0KGgo="'),
+  'Export renderer must inline local images via readImageBase64'
+);
+assert(
+  exportedWithExtras.includes('<svg class="mock-mermaid">'),
+  'Export renderer must replace mermaid blocks using renderMermaid'
+);
+
+const tauriBridgeSource = await fs.readFile(path.resolve('src/api/tauriBridge.ts'), 'utf-8');
+assert(!tauriBridgeSource.includes('setTimeout(cleanup, 2000)'), 'tauriBridge exportPDF must not clean up iframe after 2000ms');
+assert(tauriBridgeSource.includes('120_000'), 'tauriBridge exportPDF must use 120_000ms safety timeout');
+assert(tauriBridgeSource.includes('afterprint'), 'tauriBridge exportPDF must listen for afterprint');
+assert(tauriBridgeSource.includes("'focus'"), 'tauriBridge exportPDF must listen for window focus after print');
+console.log('✓ Mode-independent offline export renderer & print lifecycle test passed');
 
 console.log('\nAll automated tests passed successfully! 🎉');
 

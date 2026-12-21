@@ -1835,6 +1835,7 @@ export const App: React.FC = () => {
         documentTitle={activeTab?.title || 'Document'}
         markdownContent={activeTab ? activeTab.content : ''}
         defaultDir={activeTab?.filePath ? getDirname(activeTab.filePath) : defaultSavePath}
+        baseDir={baseDir}
       />
 
       {/* OCR Modal */}
