@@ -1406,6 +1406,25 @@ console.log('✓ Task 8 shortcut consistency and i18n cleanup test passed');
   const electronDtsSource = await fs.readFile(path.resolve('src/types/electron.d.ts'), 'utf-8');
   assert(/openmdAPI\?:\s*ElectronAPI;/.test(electronDtsSource), 'electron.d.ts must declare Window.openmdAPI');
 
+  const handleCloseTabMatch = appSource.match(/const handleCloseTab = useCallback\(async \(id: string\) => \{([\s\S]*?)\n  \}, \[[^\]]*\]\);/);
+  assert(handleCloseTabMatch, 'Could not locate async handleCloseTab in App.tsx');
+  const handleCloseTabBody = handleCloseTabMatch[1];
+  const awaitConfirmIdx = handleCloseTabBody.indexOf('await requestConfirm(');
+  assert(awaitConfirmIdx !== -1, 'handleCloseTab must await requestConfirm(...)');
+  const afterConfirmBody = handleCloseTabBody.slice(awaitConfirmIdx);
+  assert(
+    /latestHandlersRef\.current\.tabs/.test(afterConfirmBody) && /latestHandlersRef\.current\.activeTabId/.test(afterConfirmBody),
+    'handleCloseTab must read fresh tabs and activeTabId from latestHandlersRef.current after await requestConfirm(...)'
+  );
+  assert(
+    /if\s*\(!latestTabs\.some\(t\s*=>\s*t\.id\s*===\s*id\)\)\s*return;[\s\S]*editorRef\.current\?\.dropTabState\(id\)/.test(afterConfirmBody),
+    'handleCloseTab must guard that target tab still exists before dropTabState(id)'
+  );
+  assert(
+    !/\btabs\.length\b|\btabs\.filter\(|\btabs\.findIndex\(/m.test(afterConfirmBody),
+    'handleCloseTab must not read stale tabs snapshot after await requestConfirm(...)'
+  );
+
   console.log('✓ Task 1 non-blocking UX and window.openmdAPI contract test passed');
 }
 

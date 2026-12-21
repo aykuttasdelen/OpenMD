@@ -1074,8 +1074,11 @@ export const App: React.FC = () => {
 
   // Safe tab closing with unsaved warning
   const handleCloseTab = useCallback(async (id: string) => {
-    const tabToClose = tabs.find(t => t.id === id);
-    if (tabToClose?.isModified) {
+    const initialTabs = latestHandlersRef.current.tabs;
+    const tabToClose = initialTabs.find(t => t.id === id);
+    if (!tabToClose) return;
+
+    if (tabToClose.isModified) {
       const confirmClose = await requestConfirm({
         title: tabToClose.title,
         message: t('app.confirmCloseModified', { title: tabToClose.title }),
@@ -1084,10 +1087,14 @@ export const App: React.FC = () => {
       if (!confirmClose) return;
     }
 
+    const latestTabs = latestHandlersRef.current.tabs;
+    const latestActiveTabId = latestHandlersRef.current.activeTabId;
+    if (!latestTabs.some(t => t.id === id)) return;
+
     editorRef.current?.dropTabState(id);
 
-    if (tabs.length <= 1) {
-      const newId = `tab-${Date.now()}`;
+    if (latestTabs.length <= 1) {
+      const newId = createTabId();
       const newTab: Tab = {
         id: newId,
         title: `${t('app.untitled')}.md`,
@@ -1101,16 +1108,16 @@ export const App: React.FC = () => {
       return;
     }
 
-    const tabIndex = tabs.findIndex(t => t.id === id);
-    const remaining = tabs.filter(t => t.id !== id);
+    const tabIndex = latestTabs.findIndex(t => t.id === id);
+    const remaining = latestTabs.filter(t => t.id !== id);
     setTabs(remaining);
 
-    if (activeTabId === id) {
+    if (latestActiveTabId === id) {
       const newIndex = Math.max(0, Math.min(tabIndex, remaining.length - 1));
       setActiveTabId(remaining[newIndex].id);
       setTimeout(() => editorRef.current?.focus(), 60);
     }
-  }, [tabs, activeTabId, t, requestConfirm]);
+  }, [t, requestConfirm]);
 
   // Unsaved Changes Modal Actions (Task 2)
   const handleSaveAllAndClose = async () => {
