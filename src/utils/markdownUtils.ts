@@ -1,3 +1,5 @@
+import { parseFrontmatter } from './frontmatterUtils.ts';
+
 export interface OutlineItem {
   id: string;
   level: number;
@@ -13,7 +15,21 @@ export interface DocumentStats {
 }
 
 export function extractOutline(markdown: string): OutlineItem[] {
-  const lines = markdown.split('\n');
+  const fm = parseFrontmatter(markdown);
+  let targetMarkdown = markdown;
+  let lineOffset = 0;
+
+  if (fm) {
+    targetMarkdown = fm.body;
+    const prefix = markdown.slice(0, markdown.length - fm.body.length);
+    for (let i = 0; i < prefix.length; i++) {
+      if (prefix[i] === '\n') {
+        lineOffset++;
+      }
+    }
+  }
+
+  const lines = targetMarkdown.split('\n');
   const items: OutlineItem[] = [];
   let inCodeBlock = false;
   let activeFenceChar = '';
@@ -50,15 +66,16 @@ export function extractOutline(markdown: string): OutlineItem[] {
 
     const match = line.match(/^(#{1,6})\s+(.+)$/);
     if (match) {
+      const actualIndex = lineOffset + index;
       const level = match[1].length;
       // Strip trailing optional markdown hashes e.g. "## Heading ##"
       const text = match[2].replace(/\s+#+\s*$/, '').trim();
-      const id = `heading-${index}-${text.toLowerCase().replace(/[^\w\s-]/g, '').replace(/\s+/g, '-')}`;
+      const id = `heading-${actualIndex}-${text.toLowerCase().replace(/[^\w\s-]/g, '').replace(/\s+/g, '-')}`;
       items.push({
         id,
         level,
         text,
-        line: index + 1
+        line: actualIndex + 1
       });
     }
   });
@@ -749,6 +766,84 @@ export function generateStandaloneHTML(
       max-width: 100%;
       height: auto;
       border-radius: 6px;
+    }
+    .frontmatter-card,
+    .mdx-summary-card {
+      margin: 0 0 1.6em 0;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      background: #f8fafc;
+      overflow: hidden;
+    }
+    .frontmatter-card-header,
+    .mdx-summary-card-header {
+      padding: 10px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #475569;
+      background: #f1f5f9;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    .frontmatter-grid {
+      display: grid;
+      grid-template-columns: minmax(120px, auto) 1fr;
+      gap: 8px 16px;
+      padding: 12px 14px;
+      font-size: 0.92em;
+    }
+    .frontmatter-key {
+      font-weight: 600;
+      color: #475569;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.9em;
+    }
+    .frontmatter-value {
+      color: #0f172a;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .frontmatter-tag,
+    .frontmatter-bool,
+    .mdx-component-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      background: #e2e8f0;
+      color: #1e293b;
+    }
+    .frontmatter-bool-true { background: #dcfce7; color: #166534; }
+    .frontmatter-bool-false { background: #fee2e2; color: #991b1b; }
+    .mdx-summary-body {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 0.9em;
+    }
+    .mdx-summary-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #64748b;
+      margin-bottom: 4px;
+    }
+    .mdx-summary-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .mdx-summary-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
     }
     @media print {
       body { max-width: 100%; margin: 0; padding: 10mm; }

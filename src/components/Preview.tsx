@@ -2,7 +2,7 @@ import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'r
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
-import { Copy, Check, Info, Lightbulb, AlertTriangle, ShieldAlert, AlertCircle } from 'lucide-react';
+import { Copy, Check, Info, Lightbulb, AlertTriangle, ShieldAlert, AlertCircle, ChevronDown, ChevronRight, Code2, Tags } from 'lucide-react';
 import {
   createSlugger,
   getDirname,
@@ -12,6 +12,8 @@ import {
   resolvePreviewImageSrc,
   sanitizeMarkdownUrl
 } from '../utils/markdownUtils';
+import { parseFrontmatter, type FrontmatterField } from '../utils/frontmatterUtils';
+import { preprocessMdxForPreview, type MdxPreviewSummary } from '../utils/mdxUtils';
 import { useTranslation } from '../i18n/LanguageContext';
 
 interface PreviewProps {
@@ -288,6 +290,110 @@ const PreviewImage: React.FC<{
   );
 };
 
+const FrontmatterCard: React.FC<{
+  fields: FrontmatterField[];
+  title: string;
+  expanded: boolean;
+  onToggle: () => void;
+}> = ({ fields, title, expanded, onToggle }) => (
+  <section className="frontmatter-card">
+    <button
+      type="button"
+      className="frontmatter-card-header frontmatter-card-toggle"
+      onClick={onToggle}
+      aria-expanded={expanded}
+    >
+      <span className="frontmatter-card-title">
+        <Tags size={14} />
+        <span>{title}</span>
+        <span className="frontmatter-card-count">{fields.length}</span>
+      </span>
+      {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+    </button>
+    {expanded && (
+      <div className="frontmatter-grid">
+        {fields.map((field, idx) => (
+          <React.Fragment key={`${field.key}-${idx}`}>
+            <div className="frontmatter-key">{field.key}</div>
+            <div className="frontmatter-value">
+              {Array.isArray(field.value) ? (
+                field.value.length > 0 ? (
+                  field.value.map((item, idx) => (
+                    <span key={`${field.key}-${idx}`} className="frontmatter-tag">
+                      {item}
+                    </span>
+                  ))
+                ) : (
+                  <span className="frontmatter-empty">[]</span>
+                )
+              ) : typeof field.value === 'boolean' ? (
+                <span
+                  className={`frontmatter-bool ${
+                    field.value ? 'frontmatter-bool-true' : 'frontmatter-bool-false'
+                  }`}
+                >
+                  {field.value ? 'true' : 'false'}
+                </span>
+              ) : (
+                <span>{String(field.value)}</span>
+              )}
+            </div>
+          </React.Fragment>
+        ))}
+      </div>
+    )}
+  </section>
+);
+
+const MdxSummaryCard: React.FC<{
+  summary: MdxPreviewSummary;
+  title: string;
+  importsLabel: string;
+  exportsLabel: string;
+  componentsLabel: string;
+}> = ({ summary, title, importsLabel, exportsLabel, componentsLabel }) => (
+  <section className="mdx-summary-card">
+    <div className="mdx-summary-card-header">
+      <Code2 size={14} />
+      <span>{title}</span>
+    </div>
+    <div className="mdx-summary-body">
+      {summary.imports.length > 0 && (
+        <div className="mdx-summary-section">
+          <div className="mdx-summary-label">{importsLabel}</div>
+          <div className="mdx-summary-list">
+            {summary.imports.map((imp, idx) => (
+              <code key={`imp-${idx}`}>{imp}</code>
+            ))}
+          </div>
+        </div>
+      )}
+      {summary.exports.length > 0 && (
+        <div className="mdx-summary-section">
+          <div className="mdx-summary-label">{exportsLabel}</div>
+          <div className="mdx-summary-list">
+            {summary.exports.map((exp, idx) => (
+              <code key={`exp-${idx}`}>{exp}</code>
+            ))}
+          </div>
+        </div>
+      )}
+      {summary.components.length > 0 && (
+        <div className="mdx-summary-section">
+          <div className="mdx-summary-label">{componentsLabel}</div>
+          <div className="mdx-summary-badges">
+            {summary.components.map((comp) => (
+              <span key={comp} className="mdx-component-badge">
+                {`<${comp} />`}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  </section>
+);
+
 export const Preview: React.FC<PreviewProps> = React.memo(({ 
   content, 
   theme, 
@@ -302,9 +408,17 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
   const { t } = useTranslation();
   const isDark = theme === 'dark' || (theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   const [lightboxImg, setLightboxImg] = useState<{ src: string; alt: string } | null>(null);
+  const [frontmatterExpanded, setFrontmatterExpanded] = useState(true);
   const sluggerRef = useRef(createSlugger());
   const deferredContent = useDeferredValue(content);
-  const mathNeeded = useMemo(() => hasMathSyntax(deferredContent), [deferredContent]);
+  const isMdx = activeFilePath?.toLowerCase().endsWith('.mdx') ?? false;
+  const frontmatter = useMemo(() => parseFrontmatter(deferredContent), [deferredContent]);
+  const mdxPreprocessed = useMemo(
+    () => preprocessMdxForPreview(frontmatter ? frontmatter.body : deferredContent, isMdx),
+    [frontmatter, deferredContent, isMdx]
+  );
+  const renderedMarkdown = mdxPreprocessed.markdown;
+  const mathNeeded = useMemo(() => hasMathSyntax(renderedMarkdown), [renderedMarkdown]);
   const [mathPlugins, setMathPlugins] = useState<MathPlugins | null>(() => loadedMathPlugins);
 
   useEffect(() => {
@@ -616,13 +730,30 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
   return (
     <div className="preview-scroll-container" ref={scrollRef}>
       <div className="preview-content" style={{ fontSize: `${fontSize}px` }}>
+        {frontmatter && (
+          <FrontmatterCard
+            fields={frontmatter.fields}
+            title={t('preview.frontmatterTitle')}
+            expanded={frontmatterExpanded}
+            onToggle={() => setFrontmatterExpanded((prev) => !prev)}
+          />
+        )}
+        {mdxPreprocessed.summary && (
+          <MdxSummaryCard
+            summary={mdxPreprocessed.summary}
+            title={t('preview.mdxSummaryTitle')}
+            importsLabel={t('preview.mdxImports')}
+            exportsLabel={t('preview.mdxExports')}
+            componentsLabel={t('preview.mdxComponents')}
+          />
+        )}
         <ReactMarkdown
           urlTransform={sanitizeMarkdownUrl}
           remarkPlugins={remarkPlugins}
           rehypePlugins={rehypePlugins}
           components={components}
         >
-          {deferredContent}
+          {renderedMarkdown}
         </ReactMarkdown>
       </div>
 

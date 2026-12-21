@@ -8,6 +8,7 @@ interface ExportModalProps {
   onClose: () => void;
   documentTitle: string;
   markdownContent: string;
+  activeFilePath?: string;
   defaultDir?: string | null;
   baseDir?: string;
 }
@@ -19,6 +20,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   onClose,
   documentTitle,
   markdownContent,
+  activeFilePath,
   defaultDir,
   baseDir
 }) => {
@@ -58,17 +60,27 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       };
     }
 
+    const isMdx = (activeFilePath || documentTitle).toLowerCase().endsWith('.mdx');
+
     return renderMarkdownForExport(markdownContent, {
       baseDir: baseDir || defaultDir || undefined,
       inlineLocalImages: Boolean(readImageBase64),
       readImageBase64,
       renderMermaid,
+      isMdx,
       calloutLabels: {
         NOTE: t('preview.calloutNote'),
         TIP: t('preview.calloutTip'),
         IMPORTANT: t('preview.calloutImportant'),
         WARNING: t('preview.calloutWarning'),
         CAUTION: t('preview.calloutCaution'),
+      },
+      cardLabels: {
+        frontmatterTitle: t('preview.frontmatterTitle'),
+        mdxSummaryTitle: t('preview.mdxSummaryTitle'),
+        mdxImports: t('preview.mdxImports'),
+        mdxExports: t('preview.mdxExports'),
+        mdxComponents: t('preview.mdxComponents'),
       },
     });
   };

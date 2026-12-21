@@ -13,6 +13,8 @@ import {
   isRawOpenmdAssetUrl,
   sanitizeMarkdownUrl,
 } from './markdownUtils.ts';
+import { parseFrontmatter, type FrontmatterField } from './frontmatterUtils.ts';
+import { preprocessMdxForPreview, type MdxPreviewSummary } from './mdxUtils.ts';
 
 export type CalloutType = 'NOTE' | 'TIP' | 'IMPORTANT' | 'WARNING' | 'CAUTION';
 
@@ -24,12 +26,22 @@ export interface ExportCalloutLabels {
   CAUTION?: string;
 }
 
+export interface ExportCardLabels {
+  frontmatterTitle?: string;
+  mdxSummaryTitle?: string;
+  mdxImports?: string;
+  mdxExports?: string;
+  mdxComponents?: string;
+}
+
 export interface ExportRenderOptions {
   baseDir?: string;
   inlineLocalImages?: boolean;
   readImageBase64?: (src: string, baseDir?: string) => Promise<string>;
   renderMermaid?: (code: string) => Promise<string>;
   calloutLabels?: ExportCalloutLabels;
+  isMdx?: boolean;
+  cardLabels?: ExportCardLabels;
 }
 
 const DEFAULT_CALLOUT_LABELS: Record<CalloutType, string> = {
@@ -115,6 +127,70 @@ function stripImgPlaceholderAttr(tag: string): string {
   return tag.replace(/\s+data-openmd-img-idx="\d+"/, '');
 }
 
+function renderFrontmatterFieldValueHtml(value: FrontmatterField['value']): string {
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => `<span class="frontmatter-tag">${escapeHtml(item)}</span>`)
+      .join('');
+  }
+  if (typeof value === 'boolean') {
+    const cls = value ? 'frontmatter-bool frontmatter-bool-true' : 'frontmatter-bool frontmatter-bool-false';
+    return `<span class="${cls}">${value ? 'true' : 'false'}</span>`;
+  }
+  return `<span>${escapeHtml(String(value))}</span>`;
+}
+
+function renderFrontmatterCardHtml(
+  fields: FrontmatterField[],
+  title: string
+): string {
+  const rows = fields
+    .map(
+      (field) =>
+        `<div class="frontmatter-key">${escapeHtml(field.key)}</div>` +
+        `<div class="frontmatter-value">${renderFrontmatterFieldValueHtml(field.value)}</div>`
+    )
+    .join('');
+
+  return `<section class="frontmatter-card"><div class="frontmatter-card-header">${escapeHtml(title)}</div><div class="frontmatter-grid">${rows}</div></section>`;
+}
+
+function renderMdxSummaryCardHtml(
+  summary: MdxPreviewSummary,
+  labels: Required<Pick<ExportCardLabels, 'mdxSummaryTitle' | 'mdxImports' | 'mdxExports' | 'mdxComponents'>>
+): string {
+  const sections: string[] = [];
+
+  if (summary.imports.length > 0) {
+    const items = summary.imports
+      .map((imp) => `<code>${escapeHtml(imp)}</code>`)
+      .join('');
+    sections.push(
+      `<div class="mdx-summary-section"><div class="mdx-summary-label">${escapeHtml(labels.mdxImports)}</div><div class="mdx-summary-list">${items}</div></div>`
+    );
+  }
+
+  if (summary.exports.length > 0) {
+    const items = summary.exports
+      .map((exp) => `<code>${escapeHtml(exp)}</code>`)
+      .join('');
+    sections.push(
+      `<div class="mdx-summary-section"><div class="mdx-summary-label">${escapeHtml(labels.mdxExports)}</div><div class="mdx-summary-list">${items}</div></div>`
+    );
+  }
+
+  if (summary.components.length > 0) {
+    const badges = summary.components
+      .map((comp) => `<span class="mdx-component-badge">&lt;${escapeHtml(comp)} /&gt;</span>`)
+      .join('');
+    sections.push(
+      `<div class="mdx-summary-section"><div class="mdx-summary-label">${escapeHtml(labels.mdxComponents)}</div><div class="mdx-summary-badges">${badges}</div></div>`
+    );
+  }
+
+  return `<section class="mdx-summary-card"><div class="mdx-summary-card-header">${escapeHtml(labels.mdxSummaryTitle)}</div><div class="mdx-summary-body">${sections.join('')}</div></section>`;
+}
+
 /**
  * Renders Markdown to standalone static HTML in any environment (browser or Node),
  * independent of whether Preview is mounted.
@@ -129,7 +205,14 @@ export async function renderMarkdownForExport(
     readImageBase64,
     renderMermaid,
     calloutLabels,
+    isMdx = false,
+    cardLabels,
   } = options;
+
+  const frontmatter = parseFrontmatter(markdown);
+  const bodyAfterFrontmatter = frontmatter ? frontmatter.body : markdown;
+  const mdxPreprocessed = preprocessMdxForPreview(bodyAfterFrontmatter, isMdx);
+  const effectiveMarkdown = mdxPreprocessed.markdown;
 
   const mermaidBlocks: string[] = [];
   const localImages: string[] = [];
@@ -289,7 +372,7 @@ export async function renderMarkdownForExport(
         rehypePlugins: [rehypeKatex, rehypeHighlight],
         components,
       },
-      markdown
+      effectiveMarkdown
     )
   );
 
@@ -335,5 +418,22 @@ export async function renderMarkdownForExport(
     });
   }
 
-  return html;
+  const cardPrefixes: string[] = [];
+  if (frontmatter) {
+    cardPrefixes.push(
+      renderFrontmatterCardHtml(frontmatter.fields, cardLabels?.frontmatterTitle || 'Properties')
+    );
+  }
+  if (mdxPreprocessed.summary) {
+    cardPrefixes.push(
+      renderMdxSummaryCardHtml(mdxPreprocessed.summary, {
+        mdxSummaryTitle: cardLabels?.mdxSummaryTitle || 'MDX Summary',
+        mdxImports: cardLabels?.mdxImports || 'Imports',
+        mdxExports: cardLabels?.mdxExports || 'Exports',
+        mdxComponents: cardLabels?.mdxComponents || 'Components',
+      })
+    );
+  }
+
+  return cardPrefixes.length > 0 ? `${cardPrefixes.join('')}${html}` : html;
 }

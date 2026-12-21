@@ -25,6 +25,8 @@ import {
   parseRelativeMarkdownLink
 } from '../src/utils/markdownUtils.ts';
 import { renderMarkdownForExport } from '../src/utils/exportRenderer.ts';
+import { parseFrontmatter } from '../src/utils/frontmatterUtils.ts';
+import { preprocessMdxForPreview } from '../src/utils/mdxUtils.ts';
 
 console.log('--- Testing Markdown Utilities ---');
 
@@ -1586,6 +1588,151 @@ console.log('✓ Task 8 shortcut consistency and i18n cleanup test passed');
   assert(/pushToast\('warning',\s*t\('preview\.linkTargetNotFound'/.test(appSource), 'App.tsx must report missing relative link targets via warning toast');
 
   console.log('✓ Task 6 heading slug IDs & relative Markdown link navigation test passed');
+}
+
+// Test 33: Task 7 Zero-Dependency YAML Frontmatter & Read-Only MDX Summary Cards
+{
+  // 1. parseFrontmatter: valid frontmatter with strings, quoted values, booleans, numbers, inline array, multiline list
+  const validFmDoc = `---
+# Leading YAML comment should be ignored and not appear in outline
+title: My Document
+subtitle: "Quoted: true"
+numericString: '42'
+draft: false
+published: true
+order: 3
+rating: 4.5
+offset: -2
+tags: [react, "mdx preview", 'ts']
+categories:
+  - engineering
+  - notes
+---
+
+# Heading After Frontmatter
+
+Body text here.
+`;
+  const parsedFm = parseFrontmatter(validFmDoc);
+  assert(parsedFm !== null, 'Valid YAML frontmatter must parse cleanly');
+  assert.deepStrictEqual(parsedFm.fields, [
+    { key: 'title', value: 'My Document' },
+    { key: 'subtitle', value: 'Quoted: true' },
+    { key: 'numericString', value: '42' },
+    { key: 'draft', value: false },
+    { key: 'published', value: true },
+    { key: 'order', value: 3 },
+    { key: 'rating', value: 4.5 },
+    { key: 'offset', value: -2 },
+    { key: 'tags', value: ['react', 'mdx preview', 'ts'] },
+    { key: 'categories', value: ['engineering', 'notes'] }
+  ]);
+  assert(parsedFm.body.startsWith('# Heading After Frontmatter'), 'Frontmatter body must start cleanly at body content');
+  assert(!parsedFm.body.includes('title: My Document'), 'Frontmatter body must not include YAML fields');
+
+  // Ruling 6: extractOutline skips leading valid YAML frontmatter while preserving exact 1-based editor line numbers
+  const outlineWithFm = extractOutline(validFmDoc);
+  assert.strictEqual(outlineWithFm.length, 1, 'YAML # comments in frontmatter must NOT be listed as headings in outline');
+  assert.strictEqual(outlineWithFm[0].text, 'Heading After Frontmatter');
+  assert.strictEqual(outlineWithFm[0].line, 17, 'extractOutline must preserve exact 1-based editor line numbers after frontmatter');
+
+  // 2. parseFrontmatter: horizontal rule after body text returns null
+  const hrDoc = `# Body First\n\nSome paragraph.\n\n---\n\nAnother section.\n`;
+  assert.strictEqual(parseFrontmatter(hrDoc), null, 'Document starting with body text and later --- must return null');
+
+  // 3. parseFrontmatter: unclosed --- or malformed YAML returns null (never truncates body)
+  const unclosedFm = `---\ntitle: Unclosed\n\n# Real Body\n`;
+  assert.strictEqual(parseFrontmatter(unclosedFm), null, 'Unclosed frontmatter must return null');
+
+  const malformedFm = `---\ntitle: Valid\nthis is not valid yaml syntax\n---\n# Real Body\n`;
+  assert.strictEqual(parseFrontmatter(malformedFm), null, 'Malformed YAML line must return null');
+
+  const orphanListFm = `---\n- orphan item\n---\n# Real Body\n`;
+  assert.strictEqual(parseFrontmatter(orphanListFm), null, 'Orphan list item without key must return null');
+
+  // 4. parseFrontmatter: code-fenced ---\ntitle: fake\n--- returns null
+  const codeFencedFm = "```yaml\n---\ntitle: fake\n---\n```\n\n# Heading\n";
+  assert.strictEqual(parseFrontmatter(codeFencedFm), null, 'Code-fenced frontmatter must return null');
+
+  // 5. preprocessMdxForPreview: isMdx === false returns untouched
+  const rawMdxSample = `import { Chart } from './Chart'\nexport const meta = { a: 1 }\n\n# Title\n\n<Chart data={[1, 2]} />\n`;
+  const nonMdxRes = preprocessMdxForPreview(rawMdxSample, false);
+  assert.strictEqual(nonMdxRes.markdown, rawMdxSample, 'When isMdx === false, markdown must be untouched');
+  assert.strictEqual(nonMdxRes.summary, null, 'When isMdx === false, summary must be null');
+
+  // 6. preprocessMdxForPreview: isMdx === true extracts top-level imports/exports/JSX outside fenced code blocks, preserves code-fenced examples
+  const mdxDoc = `import { Chart } from './Chart'
+import Callout from './Callout'
+
+export const meta = { author: 'Ada' }
+
+# MDX Guide
+
+<Callout type="note">
+Read this **important** section.
+</Callout>
+
+<Chart data={[1, 2, 3]} />
+
+Use \`<InlineExample />\` inline without adding it to summary.
+
+\`\`\`tsx
+import { Chart } from './Chart'
+export const example = true
+<Tag />
+<Chart />
+\`\`\`
+`;
+  const mdxRes = preprocessMdxForPreview(mdxDoc, true);
+  assert(mdxRes.summary !== null, 'MDX summary must be returned when MDX constructs exist');
+  assert.deepStrictEqual(mdxRes.summary.imports, [
+    "import { Chart } from './Chart'",
+    "import Callout from './Callout'"
+  ]);
+  assert.deepStrictEqual(mdxRes.summary.exports, [
+    "export const meta = { author: 'Ada' }"
+  ]);
+  assert.deepStrictEqual(mdxRes.summary.components, ['Callout', 'Chart']);
+  assert(mdxRes.markdown.includes('Read this **important** section.'), 'Inner markdown prose inside Callout must remain');
+  assert(
+    mdxRes.markdown.includes("```tsx\nimport { Chart } from './Chart'\nexport const example = true\n<Tag />\n<Chart />\n```"),
+    'Fenced tsx code block examples must be preserved verbatim'
+  );
+  assert(!mdxRes.summary.components.includes('Tag'), 'JSX tags inside fenced code blocks must not enter summary.components');
+  assert(!mdxRes.summary.components.includes('InlineExample'), 'JSX tags inside inline code must not enter summary.components');
+
+  // 7. renderMarkdownForExport: frontmatter renders .frontmatter-card and excludes raw title: ... from body flow
+  const exportedFmHtml = await renderMarkdownForExport(
+    `---\ntitle: Release Notes\ndraft: false\ntags: [v1, macOS]\n---\n\n# Overview\n\nAll good.\n`
+  );
+  assert(exportedFmHtml.includes('frontmatter-card'), 'Exported HTML must include .frontmatter-card');
+  assert(exportedFmHtml.includes('Release Notes'), 'Exported HTML frontmatter card must render field value');
+  assert(!exportedFmHtml.includes('<p>title: Release Notes'), 'Exported body must exclude raw YAML title line');
+
+  // 8. renderMarkdownForExport: isMdx renders .mdx-summary-card
+  const exportedMdxHtml = await renderMarkdownForExport(mdxDoc, { isMdx: true });
+  assert(exportedMdxHtml.includes('mdx-summary-card'), 'Exported MDX HTML must include .mdx-summary-card');
+  assert(exportedMdxHtml.includes('./Chart'), 'Exported MDX summary card must include import info');
+  assert(!exportedMdxHtml.includes('<p>import { Chart }'), 'Exported MDX body must exclude raw top-level import paragraph');
+
+  // 9. i18n keys & Preview/ExportModal wiring
+  const requiredTask7PreviewKeys = [
+    'preview.frontmatterTitle',
+    'preview.mdxSummaryTitle',
+    'preview.mdxImports',
+    'preview.mdxExports',
+    'preview.mdxComponents'
+  ];
+  for (const key of requiredTask7PreviewKeys) {
+    assert(translations.tr[key]?.length > 0, `TR ${key} must exist and be non-empty`);
+    assert(translations.en[key]?.length > 0, `EN ${key} must exist and be non-empty`);
+  }
+
+  const exportModalSource = await fs.readFile(path.resolve('src/components/ExportModal.tsx'), 'utf-8');
+  assert(/activeFilePath\?\.toLowerCase\(\)\.endsWith\('\.mdx'\)/.test(previewSource), 'Preview.tsx must derive isMdx from activeFilePath');
+  assert(/\.toLowerCase\(\)\.endsWith\('\.mdx'\)/.test(exportModalSource), 'ExportModal.tsx must derive isMdx for renderMarkdownForExport');
+
+  console.log('✓ Task 7 YAML frontmatter & read-only MDX summary cards test passed');
 }
 
 console.log('\nAll automated tests passed successfully! 🎉');

@@ -2667,6 +2667,7 @@ export const App: React.FC = () => {
         onClose={() => setExportModalOpen(false)}
         documentTitle={activeTab?.title || 'Document'}
         markdownContent={activeTab ? activeTab.content : ''}
+        activeFilePath={activeTab?.filePath}
         defaultDir={activeTab?.filePath ? getDirname(activeTab.filePath) : defaultSavePath}
         baseDir={baseDir}
       />

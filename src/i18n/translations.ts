@@ -86,6 +86,11 @@ export const translations: Record<Language, Translations> = {
     'preview.calloutWarning': 'Uyarı',
     'preview.calloutCaution': 'Dikkat',
     'preview.linkTargetNotFound': 'Bağlantı hedefi bulunamadı veya okunamadı: "{path}"',
+    'preview.frontmatterTitle': 'Belge Özellikleri',
+    'preview.mdxSummaryTitle': 'MDX Özeti (Salt Okunur)',
+    'preview.mdxImports': 'İçe Aktarımlar',
+    'preview.mdxExports': 'Dışa Aktarımlar',
+    'preview.mdxComponents': 'Bileşenler',
 
     // Editor
     'editor.imageAlt': 'Görsel',
@@ -430,6 +435,11 @@ export const translations: Record<Language, Translations> = {
     'preview.calloutWarning': 'Warning',
     'preview.calloutCaution': 'Caution',
     'preview.linkTargetNotFound': 'Link target could not be found or read: "{path}"',
+    'preview.frontmatterTitle': 'Properties',
+    'preview.mdxSummaryTitle': 'MDX Summary (Read-Only)',
+    'preview.mdxImports': 'Imports',
+    'preview.mdxExports': 'Exports',
+    'preview.mdxComponents': 'Components',
 
     // Editor
     'editor.imageAlt': 'Image',
