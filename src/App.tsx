@@ -710,7 +710,12 @@ export const App: React.FC = () => {
 
   // Auto-Save effect supporting both existing files and untitled documents with default save location
   useEffect(() => {
-    if (!autoSaveEnabled || !activeTab?.isModified || !window.electronAPI) {
+    if (
+      !autoSaveEnabled ||
+      !activeTab?.isModified ||
+      !window.electronAPI ||
+      externalConflicts[activeTab.id]
+    ) {
       return;
     }
 
@@ -726,7 +731,9 @@ export const App: React.FC = () => {
 
     const timer = setTimeout(async () => {
       try {
-        if (!window.electronAPI) return;
+        if (!window.electronAPI || latestHandlersRef.current.externalConflicts[targetTabId]) {
+          return;
+        }
         let finalPath = targetFilePath;
         let finalTitle = targetTitle;
         if (!finalPath && defaultSavePath) {
@@ -735,6 +742,9 @@ export const App: React.FC = () => {
         }
 
         if (finalPath) {
+          if (latestHandlersRef.current.externalConflicts[targetTabId]) {
+            return;
+          }
           await window.electronAPI.writeFile(finalPath, contentToWrite, 'autosave');
           setAutoSaveError(null);
           setTabs(prev => prev.map(t => {
@@ -772,6 +782,7 @@ export const App: React.FC = () => {
     activeTab?.isModified, 
     activeTab?.id, 
     activeTab?.title, 
+    externalConflicts,
     rootFolderPath, 
     handleRefreshTree
   ]);
@@ -1626,6 +1637,7 @@ export const App: React.FC = () => {
     handleExternalChange,
     tabs,
     activeTabId,
+    externalConflicts,
     rootFolderPath,
     filterMdOnly
   });
@@ -1646,6 +1658,7 @@ export const App: React.FC = () => {
     handleExternalChange,
     tabs,
     activeTabId,
+    externalConflicts,
     rootFolderPath,
     filterMdOnly
   };

@@ -1428,6 +1428,39 @@ console.log('✓ Task 8 shortcut consistency and i18n cleanup test passed');
   console.log('✓ Task 1 non-blocking UX and window.openmdAPI contract test passed');
 }
 
+// Test 30: Auto-Save pauses while an external conflict exists on the active tab
+{
+  const autoSaveMatch = appSource.match(
+    /\/\/ Auto-Save effect[\s\S]*?useEffect\(\(\) => \{([\s\S]*?)\}, \[([\s\S]*?)\]\);/
+  );
+  assert(autoSaveMatch, 'Could not locate Auto-Save useEffect in App.tsx');
+  const [, autoSaveBody, autoSaveDeps] = autoSaveMatch;
+
+  assert(
+    /externalConflicts\[activeTab\.id\]/.test(autoSaveBody.split('setTimeout(')[0]),
+    'Auto-Save useEffect must bail out before scheduling timer when externalConflicts[activeTab.id] is set'
+  );
+  assert(
+    /\bexternalConflicts\b/.test(autoSaveDeps),
+    'Auto-Save useEffect dependency array must include externalConflicts'
+  );
+
+  const timeoutIdx = autoSaveBody.indexOf('setTimeout(');
+  const writeFileIdx = autoSaveBody.indexOf("writeFile(finalPath, contentToWrite, 'autosave')");
+  assert(timeoutIdx !== -1 && writeFileIdx !== -1, 'Could not locate setTimeout and writeFile autosave call');
+  const beforeWriteInTimeout = autoSaveBody.slice(timeoutIdx, writeFileIdx);
+  assert(
+    /latestHandlersRef\.current\.externalConflicts\[targetTabId\]/.test(beforeWriteInTimeout),
+    'Auto-Save setTimeout callback must re-check latestHandlersRef.current.externalConflicts[targetTabId] before calling writeFile'
+  );
+  assert(
+    /latestHandlersRef\.current\s*=\s*\{[\s\S]*?\bexternalConflicts\b[\s\S]*?\};/.test(appSource),
+    'latestHandlersRef must track externalConflicts'
+  );
+
+  console.log('✓ Task 3 Auto-Save external conflict pause contract test passed');
+}
+
 console.log('\nAll automated tests passed successfully! 🎉');
 
 
