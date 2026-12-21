@@ -247,6 +247,7 @@ const PreviewImage: React.FC<{
   onImageClick?: (src: string, alt: string) => void;
   [key: string]: any;
 }> = ({ node: _node, src = '', alt = '', effectiveBaseDir, searchDirs, onImageClick, style, ...props }) => {
+  const { t } = useTranslation();
   const resolvedSrc = resolvePreviewImageSrc(src, effectiveBaseDir, searchDirs);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
@@ -265,7 +266,7 @@ const PreviewImage: React.FC<{
           setFailedSrc(resolvedSrc);
         }
       }}
-      title="Büyütmek için tıklayın"
+      title={t('preview.clickToZoom')}
       style={{
         maxWidth: '100%',
         maxHeight: '360px',
@@ -294,6 +295,7 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
   baseDir,
   onToggleTask 
 }) => {
+  const { t } = useTranslation();
   const isDark = theme === 'dark' || (theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   const [lightboxImg, setLightboxImg] = useState<{ src: string; alt: string } | null>(null);
   const deferredContent = useDeferredValue(content);
@@ -501,7 +503,7 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
                   <div className="callout callout-note">
                     <div className="callout-header">
                       <Info size={16} />
-                      <span>Not</span>
+                      <span>{t('preview.calloutNote')}</span>
                     </div>
                     <div>{cleanCalloutChildren(children, 'NOTE')}</div>
                   </div>
@@ -511,7 +513,7 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
                   <div className="callout callout-tip">
                     <div className="callout-header">
                       <Lightbulb size={16} />
-                      <span>İpucu</span>
+                      <span>{t('preview.calloutTip')}</span>
                     </div>
                     <div>{cleanCalloutChildren(children, 'TIP')}</div>
                   </div>
@@ -521,7 +523,7 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
                   <div className="callout callout-important">
                     <div className="callout-header">
                       <AlertCircle size={16} />
-                      <span>Önemli</span>
+                      <span>{t('preview.calloutImportant')}</span>
                     </div>
                     <div>{cleanCalloutChildren(children, 'IMPORTANT')}</div>
                   </div>
@@ -531,7 +533,7 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
                   <div className="callout callout-warning">
                     <div className="callout-header">
                       <AlertTriangle size={16} />
-                      <span>Uyarı</span>
+                      <span>{t('preview.calloutWarning')}</span>
                     </div>
                     <div>{cleanCalloutChildren(children, 'WARNING')}</div>
                   </div>
@@ -541,7 +543,7 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
                   <div className="callout callout-caution">
                     <div className="callout-header">
                       <ShieldAlert size={16} />
-                      <span>Dikkat</span>
+                      <span>{t('preview.calloutCaution')}</span>
                     </div>
                     <div>{cleanCalloutChildren(children, 'CAUTION')}</div>
                   </div>
@@ -562,7 +564,7 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
         );
       }
     };
-  }, [isDark, activeFilePath, baseDir, rootPath, onToggleTask]);
+  }, [isDark, activeFilePath, baseDir, rootPath, onToggleTask, t]);
 
   return (
     <div className="preview-scroll-container" ref={scrollRef}>
@@ -653,7 +655,7 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
                 lineHeight: 1,
                 boxShadow: '0 2px 8px rgba(0, 0, 0, 0.3)'
               }}
-              title="Kapat"
+              title={t('preview.close')}
             >
               ×
             </button>

@@ -14,6 +14,7 @@ import { languages } from '@codemirror/language-data';
 import { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { openSearchPanel, searchKeymap } from '@codemirror/search';
+import { useTranslation } from '../i18n/LanguageContext';
 
 export interface EditorHandle {
   insertText: (prefix: string, suffix?: string, defaultText?: string) => void;
@@ -48,11 +49,13 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
   onScroll,
   onCursorChange
 }, ref) => {
+  const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const themeCompartment = useRef(new Compartment());
   const fontSizeCompartment = useRef(new Compartment());
   const isUpdatingFromProp = useRef(false);
+  const imageAltRef = useRef(t('editor.imageAlt'));
 
   // Stale closure guards
   const onChangeRef = useRef(onChange);
@@ -96,6 +99,10 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
   useEffect(() => {
     onImageSavedRef.current = onImageSaved;
   }, [onImageSaved]);
+
+  useEffect(() => {
+    imageAltRef.current = t('editor.imageAlt');
+  }, [t]);
 
   // Tab State Isolation: Map of docId -> EditorState
   const tabStatesRef = useRef<Map<string, EditorState>>(new Map());
@@ -303,7 +310,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
 
             if (!viewRef.current || viewRef.current !== view) return;
             const range = currentView.state.selection.main;
-            const replacement = `![Görsel](${imagePath})`;
+            const replacement = `![${imageAltRef.current}](${imagePath})`;
             currentView.dispatch({
               changes: {
                 from: range.from,

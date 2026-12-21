@@ -121,6 +121,7 @@ OpenMD adopts a **Web-Native Hybrid Architecture**:
 | `Cmd + Shift + O` | Open Workspace Folder |
 | `Cmd + S` | Save File |
 | `Cmd + Shift + S` | Save As... |
+| `Cmd + Shift + H` | Version History |
 | `Cmd + W` | Close Active Tab |
 | `Cmd + P` | Command Palette |
 | `Cmd + F` | Search / Find in Editor |

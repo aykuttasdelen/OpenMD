@@ -439,7 +439,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="btn-secondary"
                       onClick={onSetDocumentsDefault}
                       style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px' }}
-                      title="Varsayılan olarak Belgeler klasörünü ayarla"
+                      title={t('settings.useDocumentsDefault')}
                     >
                       <FolderCheck size={13} color="var(--accent-primary)" />
                       <span>{t('settings.useDocumentsDefault')}</span>
@@ -796,10 +796,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 width: '100%',
                 maxWidth: 420
               }}>
-                <div>⚡ <strong>Mimari:</strong> Rust (Tauri v2) + React 19 + TypeScript + CodeMirror 6</div>
-                <div>🍎 <strong>Platform:</strong> macOS (Apple Silicon & Intel) Native WKWebView</div>
-                <div>👤 <strong>Geliştirici:</strong> Aykut Taşdelen</div>
-                <div>🔗 <strong>Kaynak Kod:</strong> <a href="https://github.com/aykuttasdelen/OpenMD" target="_blank" rel="noreferrer" style={{ color: 'var(--accent-primary)', textDecoration: 'none' }}>github.com/aykuttasdelen/OpenMD</a></div>
+                <div>⚡ <strong>{t('settings.aboutArch')}:</strong> Rust (Tauri v2) + React 19 + TypeScript + CodeMirror 6</div>
+                <div>🍎 <strong>{t('settings.aboutPlatform')}:</strong> macOS (Apple Silicon & Intel) Native WKWebView</div>
+                <div>👤 <strong>{t('settings.aboutAuthor')}:</strong> Aykut Taşdelen</div>
+                <div>🔗 <strong>{t('settings.aboutSource')}:</strong> <a href="https://github.com/aykuttasdelen/OpenMD" target="_blank" rel="noreferrer" style={{ color: 'var(--accent-primary)', textDecoration: 'none' }}>github.com/aykuttasdelen/OpenMD</a></div>
               </div>
             </div>
           )}

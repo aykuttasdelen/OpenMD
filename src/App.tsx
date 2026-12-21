@@ -1398,13 +1398,6 @@ export const App: React.FC = () => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const isCmd = e.metaKey || e.ctrlKey;
 
-      // Settings shortcut Cmd+,
-      if (isCmd && e.key === ',') {
-        e.preventDefault();
-        setSettingsModalOpen(prev => !prev);
-        return;
-      }
-
       // Zoom shortcuts
       if (isCmd && (e.key === '=' || e.key === '+')) {
         e.preventDefault();
@@ -1424,14 +1417,19 @@ export const App: React.FC = () => {
 
       if (isElectron) return;
 
-      // Web Fallback Shortcuts
-      if (isCmd && e.key.toLowerCase() === 'k') {
+      // Web Fallback Shortcuts (including Cmd+, which is handled by native menu in Tauri)
+      if (isCmd && e.key === ',') {
         e.preventDefault();
-        if (e.shiftKey) {
-          handleInsertFormat('[', '](https://example.com)', 'link');
-        } else {
-          setCommandPaletteOpen(prev => !prev);
-        }
+        setSettingsModalOpen(prev => !prev);
+      } else if (isCmd && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setCommandPaletteOpen(prev => !prev);
+      } else if (isCmd && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        handleInsertFormat('[', '](https://example.com)', 'link');
+      } else if (isCmd && e.key.toLowerCase() === 'e') {
+        e.preventDefault();
+        setExportModalOpen(prev => !prev);
       } else if (isCmd && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         handleNewFile();
@@ -1770,6 +1768,7 @@ export const App: React.FC = () => {
     {
       id: 'cmd-export',
       title: t('command.export'),
+      shortcut: 'Cmd+E',
       icon: <Share2 size={16} />,
       action: () => setExportModalOpen(true)
     },

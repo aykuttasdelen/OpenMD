@@ -52,7 +52,7 @@ pub fn build_app_menu(app: &AppHandle, is_english: bool) -> Result<Menu<Wry>, ta
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "ocr-pdf", if is_english { "Import PDF with OCR..." } else { "PDF'ten Metin Aktar (OCR)..." }, true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, "export-html", if is_english { "Export as HTML..." } else { "HTML Olarak Dışa Aktar..." }, true, None::<&str>)?,
+            &MenuItem::with_id(app, "export-html", if is_english { "Export as HTML..." } else { "HTML Olarak Dışa Aktar..." }, true, Some("CmdOrCtrl+E"))?,
             &MenuItem::with_id(app, "export-pdf", if is_english { "Export as PDF..." } else { "PDF Olarak Dışa Aktar..." }, true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "close-tab", if is_english { "Close Tab" } else { "Sekmeyi Kapat" }, true, Some("CmdOrCtrl+W"))?,
@@ -73,7 +73,7 @@ pub fn build_app_menu(app: &AppHandle, is_english: bool) -> Result<Menu<Wry>, ta
             &PredefinedMenuItem::select_all(app, Some(if is_english { "Select All" } else { "Tümünü Seç" }))?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "find", if is_english { "Find..." } else { "Bul..." }, true, Some("CmdOrCtrl+F"))?,
-            &MenuItem::with_id(app, "command-palette", if is_english { "Command Palette..." } else { "Komut Paleti..." }, true, Some("CmdOrCtrl+K"))?,
+            &MenuItem::with_id(app, "command-palette", if is_english { "Command Palette..." } else { "Komut Paleti..." }, true, Some("CmdOrCtrl+P"))?,
         ],
     )?;
 
@@ -84,7 +84,7 @@ pub fn build_app_menu(app: &AppHandle, is_english: bool) -> Result<Menu<Wry>, ta
         &[
             &MenuItem::with_id(app, "format-bold", if is_english { "Bold" } else { "Kalın" }, true, Some("CmdOrCtrl+B"))?,
             &MenuItem::with_id(app, "format-italic", if is_english { "Italic" } else { "Eğik" }, true, Some("CmdOrCtrl+I"))?,
-            &MenuItem::with_id(app, "format-link", if is_english { "Insert Link" } else { "Bağlantı Ekle" }, true, Some("CmdOrCtrl+Shift+K"))?,
+            &MenuItem::with_id(app, "format-link", if is_english { "Insert Link" } else { "Bağlantı Ekle" }, true, Some("CmdOrCtrl+K"))?,
             &MenuItem::with_id(app, "format-code", if is_english { "Code Block" } else { "Kod Bloğu" }, true, Some("CmdOrCtrl+Shift+C"))?,
             &MenuItem::with_id(app, "format-math", if is_english { "Math Formula" } else { "Matematik Formülü" }, true, Some("CmdOrCtrl+M"))?,
         ],

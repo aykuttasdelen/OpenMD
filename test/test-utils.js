@@ -1130,6 +1130,76 @@ assert(
 );
 console.log('✓ Task 7 Fix Round 1 mergeHydratedTabs and migration safety test passed');
 
+// Test 27: Task 8 Shortcut Consistency & Hardcoded Turkish i18n Cleanup
+const requiredTask8Keys = [
+  'preview.clickToZoom',
+  'preview.close',
+  'preview.calloutNote',
+  'preview.calloutTip',
+  'preview.calloutImportant',
+  'preview.calloutWarning',
+  'preview.calloutCaution',
+  'editor.imageAlt',
+  'settings.aboutArch',
+  'settings.aboutPlatform',
+  'settings.aboutAuthor',
+  'settings.aboutSource',
+  'status.historyUnavailable',
+  'status.autoSaveError',
+  'errorBoundary.title',
+  'errorBoundary.reload',
+  'errorBoundary.copyDetails'
+];
+for (const key of requiredTask8Keys) {
+  assert(translations.tr[key]?.length > 0, `Turkish translation for "${key}" must exist and be non-empty`);
+  assert(translations.en[key]?.length > 0, `English translation for "${key}" must exist and be non-empty`);
+}
+
+assert(translations.tr['titlebar.commandPalette'].includes('Cmd+P'), 'TR titlebar.commandPalette must reference Cmd+P');
+assert(translations.en['titlebar.commandPalette'].includes('Cmd+P'), 'EN titlebar.commandPalette must reference Cmd+P');
+assert(translations.tr['format.link'].includes('Cmd+K'), 'TR format.link must reference Cmd+K');
+assert(translations.en['format.link'].includes('Cmd+K'), 'EN format.link must reference Cmd+K');
+
+const menuRsSource = await fs.readFile(path.resolve('src-tauri/src/menu.rs'), 'utf-8');
+assert(/"command-palette"[\s\S]*?Some\("CmdOrCtrl\+P"\)/.test(menuRsSource), 'menu.rs must bind command-palette to CmdOrCtrl+P');
+assert(/"format-link"[\s\S]*?Some\("CmdOrCtrl\+K"\)/.test(menuRsSource), 'menu.rs must bind format-link to CmdOrCtrl+K');
+assert(/"export-html"[\s\S]*?Some\("CmdOrCtrl\+E"\)/.test(menuRsSource), 'menu.rs must bind export-html to CmdOrCtrl+E');
+
+const keyDownMatch = appSource.match(/const handleKeyDown = \(e: KeyboardEvent\) => \{([\s\S]*?)\n    \};/);
+assert(keyDownMatch, 'Could not locate handleKeyDown in App.tsx');
+const keyDownBody = keyDownMatch[1];
+const electronGuardIdx = keyDownBody.indexOf('if (isElectron) return;');
+const settingsShortcutIdx = keyDownBody.indexOf("e.key === ','");
+assert(electronGuardIdx !== -1 && settingsShortcutIdx !== -1 && electronGuardIdx < settingsShortcutIdx, 'App.tsx must guard if (isElectron) return; before Cmd+,');
+assert(/e\.key\.toLowerCase\(\)\s*===\s*'p'[\s\S]*?setCommandPaletteOpen/.test(keyDownBody), 'App.tsx web fallback must map Cmd+P/Cmd+Shift+P to Command Palette');
+assert(/e\.key\.toLowerCase\(\)\s*===\s*'k'[\s\S]*?handleInsertFormat\('\[',\s*'\]\(https:\/\/example\.com\)',\s*'link'\)/.test(keyDownBody), 'App.tsx web fallback must map Cmd+K to Insert Link');
+assert(/e\.key\.toLowerCase\(\)\s*===\s*'e'[\s\S]*?setExportModalOpen/.test(keyDownBody), 'App.tsx web fallback must map Cmd+E to Export Modal');
+
+for (const forbidden of ['"Büyütmek için tıklayın"', '"Kapat"', '<span>Not</span>', '<span>İpucu</span>', '<span>Önemli</span>', '<span>Uyarı</span>', '<span>Dikkat</span>']) {
+  assert(!previewSource.includes(forbidden), `Preview.tsx must not contain hardcoded Turkish string: ${forbidden}`);
+}
+assert(previewSource.includes("t('preview.clickToZoom')"), 'Preview.tsx must localize clickToZoom');
+assert(previewSource.includes("t('preview.close')"), 'Preview.tsx must localize lightbox close button');
+assert(previewSource.includes("t('preview.calloutNote')"), 'Preview.tsx must localize calloutNote');
+
+assert(!editorSource.includes('![Görsel]('), 'Editor.tsx must not hardcode Turkish image alt text');
+assert(editorSource.includes("t('editor.imageAlt')"), 'Editor.tsx must use editor.imageAlt translation');
+
+const settingsSource = await fs.readFile(path.resolve('src/components/SettingsModal.tsx'), 'utf-8');
+for (const forbidden of ['Mimari:', 'Geliştirici:', 'Kaynak Kod:', 'Varsayılan olarak Belgeler klasörünü ayarla']) {
+  assert(!settingsSource.includes(forbidden), `SettingsModal.tsx must not contain hardcoded Turkish string: ${forbidden}`);
+}
+for (const key of ['settings.aboutArch', 'settings.aboutPlatform', 'settings.aboutAuthor', 'settings.aboutSource']) {
+  assert(settingsSource.includes(`t('${key}')`), `SettingsModal.tsx must use ${key}`);
+}
+
+const readmeSource = await fs.readFile(path.resolve('README.md'), 'utf-8');
+assert(readmeSource.includes('| `Cmd + P` | Command Palette |'), 'README.md must document Cmd + P for Command Palette');
+assert(readmeSource.includes('| `Cmd + K` | Insert Hyperlink |'), 'README.md must document Cmd + K for Insert Hyperlink');
+assert(readmeSource.includes('| `Cmd + E` | Export Document (HTML / PDF) |'), 'README.md must document Cmd + E for Export Document');
+assert(readmeSource.includes('`Cmd + Shift + H`'), 'README.md must document Cmd + Shift + H for Version History');
+console.log('✓ Task 8 shortcut consistency and i18n cleanup test passed');
+
 console.log('\nAll automated tests passed successfully! 🎉');
 
 
