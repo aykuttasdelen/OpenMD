@@ -6,7 +6,7 @@ import rehypeKatex from 'rehype-katex';
 import rehypeHighlight from 'rehype-highlight';
 import mermaid from 'mermaid';
 import { Copy, Check, Info, Lightbulb, AlertTriangle, ShieldAlert, AlertCircle } from 'lucide-react';
-import { getDirname, resolveRelativeImagePath } from '../utils/markdownUtils';
+import { getDirname, resolvePreviewImageSrc } from '../utils/markdownUtils';
 import { useTranslation } from '../i18n/LanguageContext';
 
 interface PreviewProps {
@@ -144,18 +144,9 @@ function cleanCalloutChildren(children: React.ReactNode, tag: string): React.Rea
   });
 }
 
-// In-memory cache for resolved base64 data URLs to eliminate flicker on re-renders
-const base64ImageCache = new Map<string, string>();
 const passthroughUrlTransform = (url: string) => url;
 
-function getReadImageBase64Fn(): ((filePath: string, baseDir?: string) => Promise<string>) | undefined {
-  if (typeof window !== 'undefined' && window.electronAPI?.readImageBase64) {
-    return window.electronAPI.readImageBase64;
-  }
-  return undefined;
-}
-
-// Resilient image renderer that proactively resolves local assets via Tauri IPC into base64 data URLs
+// Renders preview images via zero-copy openmd-asset:// in Tauri mode or relative path fallback on web
 const PreviewImage: React.FC<{
   src?: string;
   alt?: string;
@@ -164,81 +155,22 @@ const PreviewImage: React.FC<{
   onImageClick?: (src: string, alt: string) => void;
   [key: string]: any;
 }> = ({ node: _node, src = '', alt = '', effectiveBaseDir, searchDirs, onImageClick, style, ...props }) => {
-  const isRemoteOrData = /^(https?:\/\/|data:|blob:)/i.test(src);
-  const lookupDir = searchDirs || effectiveBaseDir;
-  const cacheKey = `${lookupDir || ''}::${src}`;
+  const resolvedSrc = resolvePreviewImageSrc(src, effectiveBaseDir, searchDirs);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
-  const [currentSrc, setCurrentSrc] = useState<string | null>(() => {
-    if (!src) return null;
-    if (isRemoteOrData) return src;
-    const cached = base64ImageCache.get(cacheKey);
-    if (cached) return cached;
-    if (getReadImageBase64Fn()) {
-      return null;
-    }
-    return resolveRelativeImagePath(src, effectiveBaseDir);
-  });
-
-  useEffect(() => {
-    if (!src) {
-      setCurrentSrc(null);
-      return;
-    }
-    if (/^(https?:\/\/|data:|blob:)/i.test(src)) {
-      setCurrentSrc(src);
-      return;
-    }
-
-    const dirArg = searchDirs || effectiveBaseDir;
-    const key = `${dirArg || ''}::${src}`;
-    const cached = base64ImageCache.get(key);
-    if (cached) {
-      setCurrentSrc(cached);
-      return;
-    }
-
-    let cancelled = false;
-    const readImageFn = getReadImageBase64Fn();
-
-    if (readImageFn) {
-      readImageFn(src, dirArg)
-        .then((base64Src) => {
-          if (!cancelled && base64Src) {
-            base64ImageCache.set(key, base64Src);
-            setCurrentSrc(base64Src);
-          }
-        })
-        .catch((err) => {
-          console.warn('Native image load failed for:', src, err);
-          if (!cancelled) {
-            if (effectiveBaseDir) {
-              setCurrentSrc(resolveRelativeImagePath(src, effectiveBaseDir));
-            } else {
-              setCurrentSrc(null);
-            }
-          }
-        });
-    } else {
-      setCurrentSrc(resolveRelativeImagePath(src, effectiveBaseDir));
-    }
-
-    return () => {
-      cancelled = true;
-    };
-  }, [src, effectiveBaseDir, searchDirs]);
-
-  if (!currentSrc) {
+  if (!resolvedSrc || failedSrc === resolvedSrc) {
     return null;
   }
 
   return (
     <img
-      src={currentSrc}
+      src={resolvedSrc}
       alt={alt}
-      onClick={() => onImageClick?.(currentSrc, alt || '')}
+      loading="lazy"
+      onClick={() => onImageClick?.(resolvedSrc, alt || '')}
       onError={() => {
-        if (!currentSrc.startsWith('data:')) {
-          setCurrentSrc(null);
+        if (!resolvedSrc.startsWith('data:')) {
+          setFailedSrc(resolvedSrc);
         }
       }}
       title="Büyütmek için tıklayın"

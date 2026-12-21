@@ -310,11 +310,75 @@ fn find_in_base_dir(
     None
 }
 
-pub async fn resolve_and_read_image_base64(
+#[derive(Debug)]
+pub enum ImageResolveError {
+    InvalidOrForbidden(String),
+    NotFound(String),
+    IoError(String),
+}
+
+impl ImageResolveError {
+    pub fn into_message(self) -> String {
+        match self {
+            Self::InvalidOrForbidden(msg) | Self::NotFound(msg) | Self::IoError(msg) => msg,
+        }
+    }
+}
+
+fn mime_from_extension(path: &Path) -> Option<&'static str> {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())?;
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "svg" => Some("image/svg+xml"),
+        "bmp" => Some("image/bmp"),
+        "ico" => Some("image/x-icon"),
+        "avif" => Some("image/avif"),
+        _ => None,
+    }
+}
+
+fn detect_image_mime(bytes: &[u8], fallback_mime: &'static str) -> &'static str {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        "image/gif"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        fallback_mime
+    }
+}
+
+pub fn collect_fallback_dirs(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    let mut fallback_dirs = Vec::new();
+    if let Ok(doc_dir) = app.path().document_dir() {
+        fallback_dirs.push(doc_dir);
+    }
+    if let Ok(dl_dir) = app.path().download_dir() {
+        fallback_dirs.push(dl_dir);
+    }
+    if let Ok(desk_dir) = app.path().desktop_dir() {
+        fallback_dirs.push(desk_dir);
+    }
+    if let Ok(pic_dir) = app.path().picture_dir() {
+        fallback_dirs.push(pic_dir);
+    }
+    fallback_dirs
+}
+
+pub fn resolve_image_bytes(
     file_path: String,
     base_dir: Option<String>,
     fallback_dirs: Vec<PathBuf>,
-) -> Result<String, String> {
+) -> Result<(Vec<u8>, &'static str), ImageResolveError> {
     let mut clean_str = file_path
         .trim()
         .trim_start_matches('<')
@@ -323,7 +387,9 @@ pub async fn resolve_and_read_image_base64(
         .to_string();
 
     if clean_str.is_empty() {
-        return Err("Boş görsel yolu.".to_string());
+        return Err(ImageResolveError::InvalidOrForbidden(
+            "Boş görsel yolu.".to_string(),
+        ));
     }
 
     let had_scheme = clean_str.starts_with("file://")
@@ -359,171 +425,221 @@ pub async fn resolve_and_read_image_base64(
     }
 
     if clean_str.contains('\0')
-        || (!Path::new(&clean_str).is_absolute()
-            && Path::new(&clean_str)
-                .components()
-                .any(|c| matches!(c, Component::ParentDir)))
+        || Path::new(&clean_str)
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
     {
-        return Err("Geçersiz görsel yolu.".to_string());
+        return Err(ImageResolveError::InvalidOrForbidden(
+            "Geçersiz görsel yolu.".to_string(),
+        ));
     }
 
-    let clean_str_for_task = clean_str.clone();
-    let base_dir_for_task = base_dir.clone();
+    // Reject non-image extensions before touching the filesystem or reading bytes
+    if mime_from_extension(Path::new(&clean_str)).is_none() {
+        return Err(ImageResolveError::InvalidOrForbidden(
+            "Desteklenmeyen görsel dosyası formatı.".to_string(),
+        ));
+    }
 
-    let resolved_path = tokio::task::spawn_blocking(move || -> Option<PathBuf> {
-        let mut resolved: Option<PathBuf> = None;
+    let mut resolved: Option<PathBuf> = None;
 
-        // 1. Check if clean_str is already an existing absolute path
-        let initial_path = PathBuf::from(&clean_str_for_task);
-        if initial_path.is_absolute() && initial_path.is_file() {
-            resolved = Some(initial_path);
-        }
+    // 1. Check if clean_str is already an existing absolute path
+    let initial_path = PathBuf::from(&clean_str);
+    if initial_path.is_absolute() && initial_path.is_file() {
+        resolved = Some(initial_path);
+    }
 
-        // 2. Search across candidate base directories
-        if resolved.is_none() {
-            let rel_clean = clean_str_for_task
-                .trim_start_matches("./")
-                .trim_start_matches('/');
-            let file_name = Path::new(rel_clean)
-                .file_name()
-                .and_then(|s| s.to_str());
-            let target_ascii_key = file_name.map(fold_to_ascii_key);
+    // 2. Search across candidate base directories
+    if resolved.is_none() {
+        let rel_clean = clean_str.trim_start_matches("./").trim_start_matches('/');
+        let file_name = Path::new(rel_clean).file_name().and_then(|s| s.to_str());
+        let target_ascii_key = file_name.map(fold_to_ascii_key);
 
-            let mut candidate_dirs: Vec<PathBuf> = Vec::new();
-            let mut push_dir = |p: PathBuf| {
-                if !p.as_os_str().is_empty() && !candidate_dirs.contains(&p) {
-                    candidate_dirs.push(p);
-                }
-            };
+        let mut candidate_dirs: Vec<PathBuf> = Vec::new();
+        let mut push_dir = |p: PathBuf| {
+            if !p.as_os_str().is_empty() && !candidate_dirs.contains(&p) {
+                candidate_dirs.push(p);
+            }
+        };
 
-            if let Some(ref raw_dirs) = base_dir_for_task {
-                for part in raw_dirs.split(['\n', ';']) {
-                    let trimmed = percent_decode_repeatedly(part.trim());
-                    if !trimmed.is_empty() {
-                        let p = PathBuf::from(&trimmed);
-                        push_dir(p.clone());
-                        if let Some(parent) = p.parent() {
-                            push_dir(parent.to_path_buf());
-                        }
+        if let Some(ref raw_dirs) = base_dir {
+            for part in raw_dirs.split(['\n', ';']) {
+                let trimmed = percent_decode_repeatedly(part.trim());
+                if !trimmed.is_empty() {
+                    let p = PathBuf::from(&trimmed);
+                    push_dir(p.clone());
+                    if let Some(parent) = p.parent() {
+                        push_dir(parent.to_path_buf());
                     }
                 }
             }
+        }
 
-            for reg_dir in get_registered_asset_dirs() {
-                push_dir(reg_dir.clone());
-                if let Some(parent) = reg_dir.parent() {
-                    push_dir(parent.to_path_buf());
-                }
+        for reg_dir in get_registered_asset_dirs() {
+            push_dir(reg_dir.clone());
+            if let Some(parent) = reg_dir.parent() {
+                push_dir(parent.to_path_buf());
             }
+        }
 
-            for d in fallback_dirs {
-                push_dir(d);
+        for d in fallback_dirs {
+            push_dir(d);
+        }
+
+        if let Ok(cwd) = std::env::current_dir() {
+            push_dir(cwd.clone());
+            if let Some(parent) = cwd.parent() {
+                push_dir(parent.to_path_buf());
             }
+        }
 
-            if let Ok(cwd) = std::env::current_dir() {
-                push_dir(cwd.clone());
-                if let Some(parent) = cwd.parent() {
-                    push_dir(parent.to_path_buf());
-                }
+        for dir in &candidate_dirs {
+            if let Some(found) =
+                find_in_base_dir(dir, rel_clean, file_name, target_ascii_key.as_deref())
+            {
+                resolved = Some(found);
+                break;
             }
+        }
 
-            for dir in &candidate_dirs {
-                if let Some(found) = find_in_base_dir(
-                    dir,
-                    rel_clean,
-                    file_name,
-                    target_ascii_key.as_deref(),
-                ) {
-                    resolved = Some(found);
-                    break;
-                }
-            }
-
-            // 3. Fallback: check immediate subdirectories of candidate_dirs that have an `assets/` folder
-            if resolved.is_none() {
-                'outer: for dir in &candidate_dirs {
-                    let Ok(entries) = std::fs::read_dir(dir) else {
+        // 3. Fallback: check immediate subdirectories of candidate_dirs that have an `assets/` folder
+        if resolved.is_none() {
+            'outer: for dir in &candidate_dirs {
+                let Ok(entries) = std::fs::read_dir(dir) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let sub_path = entry.path();
+                    if !sub_path.is_dir() {
+                        continue;
+                    }
+                    let Some(sub_name) = sub_path.file_name().and_then(|n| n.to_str()) else {
                         continue;
                     };
-                    for entry in entries.flatten() {
-                        let sub_path = entry.path();
-                        if !sub_path.is_dir() {
-                            continue;
-                        }
-                        let Some(sub_name) = sub_path.file_name().and_then(|n| n.to_str()) else {
-                            continue;
-                        };
-                        if sub_name.starts_with('.')
-                            || sub_name == "node_modules"
-                            || sub_name == "target"
-                            || sub_name == "Library"
-                            || sub_name == "Applications"
-                        {
-                            continue;
-                        }
-                        if sub_path.join("assets").is_dir()
-                            && let Some(found) = find_in_base_dir(
-                                &sub_path,
-                                rel_clean,
-                                file_name,
-                                target_ascii_key.as_deref(),
-                            )
-                        {
-                            resolved = Some(found);
-                            break 'outer;
-                        }
+                    if sub_name.starts_with('.')
+                        || sub_name == "node_modules"
+                        || sub_name == "target"
+                        || sub_name == "Library"
+                        || sub_name == "Applications"
+                    {
+                        continue;
+                    }
+                    if sub_path.join("assets").is_dir()
+                        && let Some(found) = find_in_base_dir(
+                            &sub_path,
+                            rel_clean,
+                            file_name,
+                            target_ascii_key.as_deref(),
+                        )
+                    {
+                        resolved = Some(found);
+                        break 'outer;
                     }
                 }
             }
         }
+    }
 
-        resolved
-    })
-    .await
-    .map_err(|e| format!("Görsel çözümleme hatası: {}", e))?;
-
-    let path = resolved_path.ok_or_else(|| {
-        format!(
+    let path = resolved.ok_or_else(|| {
+        ImageResolveError::NotFound(format!(
             "Görsel dosyası bulunamadı: {} (base_dir: {:?})",
             clean_str, base_dir
+        ))
+    })?;
+
+    // Re-verify extension on the resolved path before reading bytes
+    let fallback_mime = mime_from_extension(&path).ok_or_else(|| {
+        ImageResolveError::InvalidOrForbidden(
+            "Desteklenmeyen görsel dosyası formatı.".to_string(),
         )
     })?;
 
-    let bytes = tokio::fs::read(&path)
-        .await
-        .map_err(|e| format!("Görsel okunamadı: {}", e))?;
+    let bytes = std::fs::read(&path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            ImageResolveError::NotFound(format!("Görsel dosyası bulunamadı: {}", path.display()))
+        } else {
+            ImageResolveError::IoError(format!("Görsel okunamadı: {}", e))
+        }
+    })?;
 
     if bytes.is_empty() {
-        return Err(format!("Görsel dosyası boş: {}", path.display()));
+        return Err(ImageResolveError::IoError(format!(
+            "Görsel dosyası boş: {}",
+            path.display()
+        )));
     }
 
-    // Detect MIME from magic bytes first, then fallback to recognized image extensions only
-    let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "image/png"
-    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        "image/jpeg"
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        "image/gif"
-    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        "image/webp"
-    } else {
-        let ext = path
-            .extension()
-            .and_then(|s| s.to_str())
-            .map(|s| s.to_lowercase())
-            .unwrap_or_default();
-        match ext.as_str() {
-            "png" => "image/png",
-            "jpg" | "jpeg" => "image/jpeg",
-            "gif" => "image/gif",
-            "webp" => "image/webp",
-            "svg" => "image/svg+xml",
-            "bmp" => "image/bmp",
-            "ico" => "image/x-icon",
-            "avif" => "image/avif",
-            _ => return Err("Desteklenmeyen görsel dosyası formatı.".to_string()),
+    let mime = detect_image_mime(&bytes, fallback_mime);
+    Ok((bytes, mime))
+}
+
+fn parse_openmd_asset_query(query: &str) -> Result<(String, Option<String>), &'static str> {
+    let trimmed = query.strip_prefix('?').unwrap_or(query);
+    if trimmed.is_empty() {
+        return Err("Missing src parameter");
+    }
+
+    let mut src: Option<String> = None;
+    let mut dirs: Option<String> = None;
+
+    for pair in trimmed.split('&') {
+        if pair.is_empty() {
+            continue;
         }
+        let (raw_key, raw_val) = pair.split_once('=').ok_or("Malformed query parameter")?;
+        let key = percent_encoding::percent_decode_str(raw_key)
+            .decode_utf8()
+            .map_err(|_| "Invalid UTF-8 in query key")?;
+        let val = percent_encoding::percent_decode_str(raw_val)
+            .decode_utf8()
+            .map_err(|_| "Invalid UTF-8 in query value")?;
+        if val.contains('\0') {
+            return Err("Invalid NUL byte in query");
+        }
+        match key.as_ref() {
+            "src" => src = Some(val.into_owned()),
+            "dirs" => dirs = Some(val.into_owned()),
+            _ => {}
+        }
+    }
+
+    let src = src.filter(|s| !s.is_empty()).ok_or("Missing src parameter")?;
+    Ok((src, dirs))
+}
+
+pub fn handle_openmd_asset_request(
+    query: &str,
+    fallback_dirs: Vec<PathBuf>,
+) -> (u16, &'static str, Vec<u8>) {
+    let (src, dirs) = match parse_openmd_asset_query(query) {
+        Ok(parsed) => parsed,
+        Err(msg) => return (403, "text/plain; charset=utf-8", msg.as_bytes().to_vec()),
     };
+
+    match resolve_image_bytes(src, dirs, fallback_dirs) {
+        Ok((bytes, mime)) => (200, mime, bytes),
+        Err(ImageResolveError::InvalidOrForbidden(msg)) => {
+            (403, "text/plain; charset=utf-8", msg.into_bytes())
+        }
+        Err(ImageResolveError::NotFound(msg)) => {
+            (404, "text/plain; charset=utf-8", msg.into_bytes())
+        }
+        Err(ImageResolveError::IoError(msg)) => {
+            (500, "text/plain; charset=utf-8", msg.into_bytes())
+        }
+    }
+}
+
+pub async fn resolve_and_read_image_base64(
+    file_path: String,
+    base_dir: Option<String>,
+    fallback_dirs: Vec<PathBuf>,
+) -> Result<String, String> {
+    let (bytes, mime) =
+        tokio::task::spawn_blocking(move || resolve_image_bytes(file_path, base_dir, fallback_dirs))
+            .await
+            .map_err(|e| format!("Görsel çözümleme hatası: {}", e))?
+            .map_err(ImageResolveError::into_message)?;
 
     let encoded = BASE64.encode(&bytes);
     Ok(format!("data:{};base64,{}", mime, encoded))
@@ -535,19 +651,6 @@ pub async fn read_image_base64(
     file_path: String,
     base_dir: Option<String>,
 ) -> Result<String, String> {
-    let mut fallback_dirs = Vec::new();
-    if let Ok(doc_dir) = app.path().document_dir() {
-        fallback_dirs.push(doc_dir);
-    }
-    if let Ok(dl_dir) = app.path().download_dir() {
-        fallback_dirs.push(dl_dir);
-    }
-    if let Ok(desk_dir) = app.path().desktop_dir() {
-        fallback_dirs.push(desk_dir);
-    }
-    if let Ok(pic_dir) = app.path().picture_dir() {
-        fallback_dirs.push(pic_dir);
-    }
-
+    let fallback_dirs = collect_fallback_dirs(&app);
     resolve_and_read_image_base64(file_path, base_dir, fallback_dirs).await
 }

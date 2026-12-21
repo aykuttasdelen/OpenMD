@@ -154,6 +154,38 @@ pub fn run() {
             force_close: Arc::clone(&force_close),
         })
         .plugin(tauri_plugin_opener::init())
+        .register_asynchronous_uri_scheme_protocol("openmd-asset", |ctx, request, responder| {
+            let query = request.uri().query().unwrap_or_default().to_string();
+            let fallback_dirs = image_ops::collect_fallback_dirs(ctx.app_handle());
+
+            tauri::async_runtime::spawn_blocking(move || {
+                let (status, mime, body) =
+                    image_ops::handle_openmd_asset_request(&query, fallback_dirs);
+                let cache_control = if status == 200 {
+                    "private, max-age=300"
+                } else {
+                    "no-store"
+                };
+                let response = tauri::http::Response::builder()
+                    .status(status)
+                    .header(tauri::http::header::CONTENT_TYPE, mime)
+                    .header(tauri::http::header::CACHE_CONTROL, cache_control)
+                    .header("X-Content-Type-Options", "nosniff")
+                    .body(body)
+                    .unwrap_or_else(|_| {
+                        tauri::http::Response::builder()
+                            .status(500)
+                            .header(
+                                tauri::http::header::CONTENT_TYPE,
+                                "text/plain; charset=utf-8",
+                            )
+                            .header("X-Content-Type-Options", "nosniff")
+                            .body(b"Internal Server Error".to_vec())
+                            .expect("static error response must build")
+                    });
+                responder.respond(response);
+            });
+        })
         .setup(|app| {
             let handle = app.handle();
             let log_file_path = resolve_log_dir(handle)
@@ -774,5 +806,120 @@ mod tests {
     fn test_resolve_quit_action_handles_missing_window() {
         assert_eq!(menu::resolve_quit_action(true), menu::QuitAction::EmitClosing);
         assert_eq!(menu::resolve_quit_action(false), menu::QuitAction::ExitNow);
+    }
+
+    #[test]
+    fn test_openmd_asset_protocol_security_and_success() {
+        use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+
+        let dir = tempdir().unwrap();
+        let base = dir.path().to_str().unwrap().to_string();
+        let encoded_base = utf8_percent_encode(&base, NON_ALPHANUMERIC).to_string();
+
+        let png_bytes: Vec<u8> = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01".to_vec();
+        let ok_path = dir.path().join("ok.png");
+        fs::write(&ok_path, &png_bytes).unwrap();
+
+        // 1. Valid PNG returns (200, "image/png", bytes)
+        let (status, mime, body) = image_ops::handle_openmd_asset_request(
+            &format!("src=ok.png&dirs={}", encoded_base),
+            vec![],
+        );
+        assert_eq!(status, 200);
+        assert_eq!(mime, "image/png");
+        assert_eq!(body, png_bytes);
+
+        // 2. Percent-encoded traversal returns 403
+        let (status, _, _) = image_ops::handle_openmd_asset_request(
+            &format!("src=%2e%2e%2fsecret.png&dirs={}", encoded_base),
+            vec![],
+        );
+        assert_eq!(status, 403);
+
+        // 2b. Double percent-encoded traversal returns 403
+        let (status, _, _) = image_ops::handle_openmd_asset_request(
+            &format!("src=%252e%252e%252fsecret.png&dirs={}", encoded_base),
+            vec![],
+        );
+        assert_eq!(status, 403);
+
+        // 3. NUL byte returns 403
+        let (status, _, _) = image_ops::handle_openmd_asset_request(
+            &format!("src=ok.png%00.txt&dirs={}", encoded_base),
+            vec![],
+        );
+        assert_eq!(status, 403);
+
+        // 4. Non-image files return 403 (even if present on disk or containing PNG magic bytes)
+        fs::write(dir.path().join("notes.txt"), &png_bytes).unwrap();
+        fs::write(dir.path().join(".env"), b"SECRET=123").unwrap();
+        let (txt_status, _, _) = image_ops::handle_openmd_asset_request(
+            &format!("src=notes.txt&dirs={}", encoded_base),
+            vec![],
+        );
+        assert_eq!(txt_status, 403);
+        let (env_status, _, _) = image_ops::handle_openmd_asset_request(
+            &format!("src=.env&dirs={}", encoded_base),
+            vec![],
+        );
+        assert_eq!(env_status, 403);
+
+        // 5. Missing image returns 404
+        let (missing_status, _, _) = image_ops::handle_openmd_asset_request(
+            &format!("src=missing.png&dirs={}", encoded_base),
+            vec![],
+        );
+        assert_eq!(missing_status, 404);
+
+        // 6. Percent-encoded Turkish subfolder path resolves to (200, "image/png", bytes)
+        let tr_sub = dir.path().join("assets").join("Türkçe Klasör");
+        fs::create_dir_all(&tr_sub).unwrap();
+        fs::write(tr_sub.join("görsel 1.png"), &png_bytes).unwrap();
+        let tr_src = utf8_percent_encode("assets/Türkçe Klasör/görsel 1.png", NON_ALPHANUMERIC)
+            .to_string();
+        let (tr_status, tr_mime, tr_body) = image_ops::handle_openmd_asset_request(
+            &format!("src={}&dirs={}", tr_src, encoded_base),
+            vec![],
+        );
+        assert_eq!(tr_status, 200);
+        assert_eq!(tr_mime, "image/png");
+        assert_eq!(tr_body, png_bytes);
+
+        // 7. Literal '+' and space in filename remain intact
+        let plus_path = dir.path().join("a+b c.png");
+        fs::write(&plus_path, &png_bytes).unwrap();
+        let plus_src = utf8_percent_encode("a+b c.png", NON_ALPHANUMERIC).to_string();
+        let (plus_status, plus_mime, plus_body) = image_ops::handle_openmd_asset_request(
+            &format!("src={}&dirs={}", plus_src, encoded_base),
+            vec![],
+        );
+        assert_eq!(plus_status, 200);
+        assert_eq!(plus_mime, "image/png");
+        assert_eq!(plus_body, png_bytes);
+
+        // 8. Malformed query / missing src returns 403
+        let (malformed_status, _, _) =
+            image_ops::handle_openmd_asset_request("badquery", vec![]);
+        assert_eq!(malformed_status, 403);
+        let (empty_status, _, _) = image_ops::handle_openmd_asset_request("", vec![]);
+        assert_eq!(empty_status, 403);
+
+        // 9. Direct resolve_image_bytes error variants
+        assert!(matches!(
+            image_ops::resolve_image_bytes(
+                "notes.txt".to_string(),
+                Some(base.clone()),
+                vec![]
+            ),
+            Err(image_ops::ImageResolveError::InvalidOrForbidden(_))
+        ));
+        assert!(matches!(
+            image_ops::resolve_image_bytes(
+                "missing.png".to_string(),
+                Some(base),
+                vec![]
+            ),
+            Err(image_ops::ImageResolveError::NotFound(_))
+        ));
     }
 }

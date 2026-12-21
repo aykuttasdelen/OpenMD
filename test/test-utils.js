@@ -13,6 +13,8 @@ import {
   getDirname,
   getImageExtension,
   resolveRelativeImagePath,
+  buildOpenmdAssetUrl,
+  resolvePreviewImageSrc,
   getNextUntitledTitle
 } from '../src/utils/markdownUtils.ts';
 
@@ -752,6 +754,61 @@ assert.deepStrictEqual(
   { enabled: true, maxVersionsPerFile: 50, autosaveIntervalMinutes: 5 }
 );
 console.log('✓ Version history utilities (historyUtils) test passed');
+
+// Test 20: buildOpenmdAssetUrl and resolvePreviewImageSrc
+const trAssetUrl = buildOpenmdAssetUrl('assets/türkçe görsel.png', '/Users/test');
+assert.strictEqual(
+  trAssetUrl,
+  `openmd-asset://localhost/image?src=${encodeURIComponent('assets/türkçe görsel.png')}&dirs=${encodeURIComponent('/Users/test')}`,
+  'buildOpenmdAssetUrl must produce percent-encoded openmd-asset://localhost/image URL'
+);
+assert(trAssetUrl.includes('%20'), 'Spaces must be percent-encoded as %20, not +');
+assert.strictEqual(
+  buildOpenmdAssetUrl('assets/a+b c.png', '/Users/test'),
+  `openmd-asset://localhost/image?src=${encodeURIComponent('assets/a+b c.png')}&dirs=${encodeURIComponent('/Users/test')}`,
+  'Literal + must be encoded as %2B and spaces as %20'
+);
+assert.strictEqual(
+  buildOpenmdAssetUrl('assets/ok.png'),
+  `openmd-asset://localhost/image?src=${encodeURIComponent('assets/ok.png')}`,
+  'dirs param must be omitted when searchDirs is not provided'
+);
+assert.strictEqual(
+  resolvePreviewImageSrc('https://example.com/pic.png', '/Users/test', '/Users/root', true),
+  'https://example.com/pic.png',
+  'https:// URLs must be preserved untouched'
+);
+assert.strictEqual(
+  resolvePreviewImageSrc('http://example.com/pic.png', '/Users/test', '/Users/root', true),
+  'http://example.com/pic.png',
+  'http:// URLs must be preserved untouched'
+);
+assert.strictEqual(
+  resolvePreviewImageSrc('data:image/png;base64,abc123==', '/Users/test', '/Users/root', true),
+  'data:image/png;base64,abc123==',
+  'data: URLs must be preserved untouched'
+);
+assert.strictEqual(
+  resolvePreviewImageSrc('blob:http://localhost:5173/id', '/Users/test', '/Users/root', true),
+  'blob:http://localhost:5173/id',
+  'blob: URLs must be preserved untouched'
+);
+assert.strictEqual(
+  resolvePreviewImageSrc('openmd-asset://localhost/image?src=ok.png', '/Users/test', '/Users/root', true),
+  'openmd-asset://localhost/image?src=ok.png',
+  'openmd-asset:// URLs must be preserved untouched'
+);
+assert.strictEqual(
+  resolvePreviewImageSrc('assets/türkçe görsel.png', '/Users/test', '/Users/root', true),
+  buildOpenmdAssetUrl('assets/türkçe görsel.png', '/Users/root'),
+  'In Tauri mode, relative paths must use buildOpenmdAssetUrl with searchDirs'
+);
+assert.strictEqual(
+  resolvePreviewImageSrc('assets/paste-1.png', '/Users/test/workspace', undefined, false),
+  'file:///Users/test/workspace/assets/paste-1.png',
+  'In web mode, relative paths must fall back to resolveRelativeImagePath'
+);
+console.log('✓ buildOpenmdAssetUrl and resolvePreviewImageSrc test passed');
 
 console.log('\nAll automated tests passed successfully! 🎉');
 

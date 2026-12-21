@@ -200,6 +200,42 @@ export function resolveRelativeImagePath(src: string, baseDir?: string): string 
 }
 
 /**
+ * Builds an openmd-asset:// custom protocol URL with lossless percent encoding.
+ * Uses encodeURIComponent so spaces become %20 and literal '+' stays %2B.
+ */
+export function buildOpenmdAssetUrl(src: string, searchDirs?: string): string {
+  const params = [`src=${encodeURIComponent(src)}`];
+  if (searchDirs) {
+    params.push(`dirs=${encodeURIComponent(searchDirs)}`);
+  }
+  return `openmd-asset://localhost/image?${params.join('&')}`;
+}
+
+/**
+ * Resolves a preview image src: preserves http(s), data:, blob:, and openmd-asset:// URLs,
+ * uses openmd-asset:// in Tauri desktop mode, and falls back to resolveRelativeImagePath in web mode.
+ */
+export function resolvePreviewImageSrc(
+  src: string,
+  effectiveBaseDir?: string,
+  searchDirs?: string,
+  isTauriEnv?: boolean
+): string {
+  if (!src) return '';
+  if (/^(https?:\/\/|data:|blob:|openmd-asset:\/\/)/i.test(src)) {
+    return src;
+  }
+  const inTauri =
+    isTauriEnv ??
+    (typeof window !== 'undefined' &&
+      ('__TAURI_INTERNALS__' in window || '__TAURI__' in window));
+  if (inTauri) {
+    return buildOpenmdAssetUrl(src, searchDirs || effectiveBaseDir);
+  }
+  return resolveRelativeImagePath(src, effectiveBaseDir);
+}
+
+/**
  * Validates if a file name is a Markdown file (.md or .mdx)
  */
 export function isMarkdownFileName(fileName: string): boolean {
