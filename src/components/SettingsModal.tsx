@@ -18,6 +18,7 @@ import {
 import { useTranslation } from '../i18n/LanguageContext';
 import { HistorySettings, HistoryStats, ThemeMode } from '../types/electron';
 import { clampHistorySettings, formatByteSize } from '../utils/historyUtils';
+import { ConfirmOptions } from '../hooks/useConfirm';
 
 export interface SettingsModalProps {
   isOpen: boolean;
@@ -40,6 +41,7 @@ export interface SettingsModalProps {
   historyStats?: HistoryStats | null;
   onUpdateHistorySettings?: (next: HistorySettings) => Promise<void>;
   onClearAllHistory?: () => Promise<void>;
+  onConfirm: (options: ConfirmOptions) => Promise<boolean>;
 }
 
 type TabType = 'general' | 'files' | 'editor' | 'about';
@@ -83,7 +85,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   historySettings,
   historyStats,
   onUpdateHistorySettings,
-  onClearAllHistory
+  onClearAllHistory,
+  onConfirm
 }) => {
   const { language, setLanguage, t } = useTranslation();
   const [activeTab, setActiveTab] = useState<TabType>('general');
@@ -236,7 +239,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleClearAllHistory = async () => {
     if (!onClearAllHistory || historyBusyRef.current) return;
-    const confirmed = window.confirm(t('settings.historyClearAllConfirm'));
+    const confirmed = await onConfirm({
+      title: t('settings.historyClearAll'),
+      message: t('settings.historyClearAllConfirm'),
+      destructive: true,
+    });
     if (!confirmed) return;
 
     const sessionId = openSessionRef.current;

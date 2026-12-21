@@ -24,6 +24,8 @@ import {
 import { FileItem, OutlineItem } from '../types/electron';
 import { getBasename, getDirname, isMarkdownFileName } from '../utils/markdownUtils';
 import { useTranslation } from '../i18n/LanguageContext';
+import { ToastKind } from '../hooks/useToast';
+import { ConfirmOptions } from '../hooks/useConfirm';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -44,6 +46,8 @@ interface SidebarProps {
   onOpenOCRForFile?: (filePath: string) => void;
   onRefreshTree: () => void;
   onSelectHeading: (line: number) => void;
+  onNotify: (kind: ToastKind, message: string) => void;
+  onConfirm: (options: ConfirmOptions) => Promise<boolean>;
 }
 
 interface InlineCreationState {
@@ -69,7 +73,9 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   onShowInFinder,
   onOpenOCRForFile,
   onRefreshTree,
-  onSelectHeading
+  onSelectHeading,
+  onNotify,
+  onConfirm
 }) => {
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<'files' | 'outline'>('files');
@@ -136,7 +142,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
         await onCreateFolder(parentPath, name);
       }
     } catch (err: any) {
-      alert(t('app.errorPrefix', { error: err.message }));
+      onNotify('error', t('app.errorPrefix', { error: err.message }));
     }
   };
 
@@ -156,7 +162,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       return;
     }
     if (trimmedName === '.' || trimmedName === '..' || trimmedName.includes('/') || trimmedName.includes('\\')) {
-      alert(t('app.errorPrefix', { error: 'Invalid file name' }));
+      onNotify('error', t('app.errorPrefix', { error: 'Invalid file name' }));
       return;
     }
     const oldPath = renamingPath;
@@ -169,8 +175,20 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       try {
         await onRenameFile(oldPath, newPath);
       } catch (err: any) {
-        alert(err.message);
+        onNotify('error', t('app.errorPrefix', { error: err.message }));
       }
+    }
+  };
+
+  const handleConfirmDelete = async (item: FileItem) => {
+    const key = item.isDirectory ? 'sidebar.confirmDeleteFolder' : 'sidebar.confirmDeleteFile';
+    const confirmed = await onConfirm({
+      title: t('sidebar.delete'),
+      message: t(key, { name: item.name }),
+      destructive: true,
+    });
+    if (confirmed) {
+      onDeleteFile(item.path);
     }
   };
 
@@ -337,11 +355,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                     className="btn-icon"
                     style={{ width: 18, height: 18, opacity: 0.6 }}
                     title={t('sidebar.delete')}
-                    onClick={() => {
-                      if (window.confirm(t('sidebar.confirmDeleteFolder', { name: item.name }))) {
-                        onDeleteFile(item.path);
-                      }
-                    }}
+                    onClick={() => { void handleConfirmDelete(item); }}
                   >
                     <Trash2 size={11} color="#ef4444" />
                   </button>
@@ -429,11 +443,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                 className="btn-icon"
                 style={{ width: 18, height: 18, opacity: 0.6 }}
                 title={t('sidebar.delete')}
-                onClick={() => {
-                  if (window.confirm(t('sidebar.confirmDeleteFile', { name: item.name }))) {
-                    onDeleteFile(item.path);
-                  }
-                }}
+                onClick={() => { void handleConfirmDelete(item); }}
               >
                 <Trash2 size={11} color="#ef4444" />
               </button>

@@ -195,6 +195,7 @@ export interface ElectronAPI {
 
 declare global {
   interface Window {
+    openmdAPI?: ElectronAPI;
     electronAPI?: ElectronAPI;
   }
 }

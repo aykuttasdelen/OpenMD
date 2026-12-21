@@ -1357,6 +1357,58 @@ console.log('✓ Task 8 shortcut consistency and i18n cleanup test passed');
   console.log('✓ Task 9 bundle budget and offline asset verification test passed');
 }
 
+// Test 29: Non-blocking ToastContainer, ConfirmModal, window.openmdAPI alias, and zero alert/confirm calls
+{
+  const requiredUxKeys = [
+    'common.confirm',
+    'common.cancel',
+    'common.close',
+    'toast.dismiss',
+  ];
+  for (const key of requiredUxKeys) {
+    assert(translations.tr[key]?.length > 0, `Turkish translation for "${key}" must exist and be non-empty`);
+    assert(translations.en[key]?.length > 0, `English translation for "${key}" must exist and be non-empty`);
+  }
+
+  async function collectTsFiles(dir) {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    const files = [];
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        files.push(...await collectTsFiles(fullPath));
+      } else if (entry.isFile() && /\.(ts|tsx)$/.test(entry.name)) {
+        files.push(fullPath);
+      }
+    }
+    return files;
+  }
+
+  const srcFiles = await collectTsFiles(path.resolve('src'));
+  const forbiddenDialogRegex = /(?<!\w)(?:window\.)?(?:alert|confirm)\s*\(/g;
+  const blockingDialogMatches = [];
+  for (const filePath of srcFiles) {
+    const source = await fs.readFile(filePath, 'utf-8');
+    const matches = source.match(forbiddenDialogRegex);
+    if (matches) {
+      blockingDialogMatches.push(`${path.relative(process.cwd(), filePath)}: ${matches.join(', ')}`);
+    }
+  }
+  assert.strictEqual(
+    blockingDialogMatches.length,
+    0,
+    `src/ must have zero blocking alert/confirm calls, found: ${blockingDialogMatches.join('; ')}`
+  );
+
+  assert(/export\s+function\s+getOpenMDAPI\b/.test(tauriBridgeSource), 'tauriBridge.ts must export getOpenMDAPI');
+  assert(/\.openmdAPI\s*=\s*tauriAPI/.test(tauriBridgeSource), 'tauriBridge.ts must bind window.openmdAPI');
+
+  const electronDtsSource = await fs.readFile(path.resolve('src/types/electron.d.ts'), 'utf-8');
+  assert(/openmdAPI\?:\s*ElectronAPI;/.test(electronDtsSource), 'electron.d.ts must declare Window.openmdAPI');
+
+  console.log('✓ Task 1 non-blocking UX and window.openmdAPI contract test passed');
+}
+
 console.log('\nAll automated tests passed successfully! 🎉');
 
 

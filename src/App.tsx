@@ -12,6 +12,10 @@ import { OCRModal } from './components/OCRModal';
 import { SettingsModal } from './components/SettingsModal';
 import { UnsavedChangesModal } from './components/UnsavedChangesModal';
 import { HistoryModal } from './components/HistoryModal';
+import { ToastContainer } from './components/ToastContainer';
+import { ConfirmModal } from './components/ConfirmModal';
+import { useToast } from './hooks/useToast';
+import { useConfirm } from './hooks/useConfirm';
 import {
   Tab,
   FileItem,
@@ -166,6 +170,8 @@ function draftToTab(draft: SessionDraftRecord): Tab {
 
 export const App: React.FC = () => {
   const { t, language } = useTranslation();
+  const { toasts, pushToast, dismissToast } = useToast();
+  const { confirmState, confirm: requestConfirm, handleConfirm, handleCancel } = useConfirm();
 
   // Theme state
   const [theme, setTheme] = useState<ThemeMode>(() => {
@@ -940,12 +946,12 @@ export const App: React.FC = () => {
         }
       } catch (err: any) {
         console.error('Folder open error:', err);
-        alert(t('app.folderOpenError', { error: err.message }));
+        pushToast('error', t('app.folderOpenError', { error: err.message }));
       }
     } else {
-      alert(t('app.electronOnly'));
+      pushToast('warning', t('app.electronOnly'));
     }
-  }, [filterMdOnly, t]);
+  }, [filterMdOnly, t, pushToast]);
 
   const performCloseWorkspace = useCallback(() => {
     const currentRoot = rootFolderPath;
@@ -999,7 +1005,7 @@ export const App: React.FC = () => {
         }
       } catch (err: any) {
         console.error('File open error:', err);
-        alert(t('app.fileOpenError', { error: err.message }));
+        pushToast('error', t('app.fileOpenError', { error: err.message }));
       }
     } else {
       const input = document.createElement('input');
@@ -1014,7 +1020,7 @@ export const App: React.FC = () => {
       };
       input.click();
     }
-  }, [openFileInTab, t]);
+  }, [openFileInTab, t, pushToast]);
 
   const handleSaveFile = useCallback(async (saveAs = false) => {
     if (!activeTab) return;
@@ -1052,7 +1058,7 @@ export const App: React.FC = () => {
           handleRefreshTree();
         }
       } catch (err: any) {
-        alert(t('app.fileSaveError', { error: err.message }));
+        pushToast('error', t('app.fileSaveError', { error: err.message }));
       }
     } else {
       const blob = new Blob([activeTab.content], { type: 'text/markdown;charset=utf-8' });
@@ -1064,13 +1070,17 @@ export const App: React.FC = () => {
       URL.revokeObjectURL(url);
       setTabs(prev => prev.map(t => t.id === activeTab.id ? { ...t, isModified: false, savedContent: t.content } : t));
     }
-  }, [activeTab, defaultSavePath, rootFolderPath, handleRefreshTree, t]);
+  }, [activeTab, defaultSavePath, rootFolderPath, handleRefreshTree, t, pushToast]);
 
   // Safe tab closing with unsaved warning
-  const handleCloseTab = useCallback((id: string) => {
+  const handleCloseTab = useCallback(async (id: string) => {
     const tabToClose = tabs.find(t => t.id === id);
     if (tabToClose?.isModified) {
-      const confirmClose = window.confirm(t('app.confirmCloseModified', { title: tabToClose.title }));
+      const confirmClose = await requestConfirm({
+        title: tabToClose.title,
+        message: t('app.confirmCloseModified', { title: tabToClose.title }),
+        destructive: true,
+      });
       if (!confirmClose) return;
     }
 
@@ -1100,7 +1110,7 @@ export const App: React.FC = () => {
       setActiveTabId(remaining[newIndex].id);
       setTimeout(() => editorRef.current?.focus(), 60);
     }
-  }, [tabs, activeTabId, t]);
+  }, [tabs, activeTabId, t, requestConfirm]);
 
   // Unsaved Changes Modal Actions (Task 2)
   const handleSaveAllAndClose = async () => {
@@ -1134,7 +1144,7 @@ export const App: React.FC = () => {
             isModified: false
           } : t));
         } catch (err: any) {
-          alert(t('app.fileSaveError', { error: err.message }));
+          pushToast('error', t('app.fileSaveError', { error: err.message }));
           return;
         }
       }
@@ -1285,7 +1295,7 @@ export const App: React.FC = () => {
         setRootFolderPath(undefined);
       }
     } catch (err: any) {
-      alert(t('sidebar.deleteError', { error: err.message }));
+      pushToast('error', t('sidebar.deleteError', { error: err.message }));
     }
   };
 
@@ -1301,7 +1311,7 @@ export const App: React.FC = () => {
         const content = await window.electronAPI.readFile(filePath);
         openFileInTab(filePath, name, content);
       } catch (err: any) {
-        alert(err.message);
+        pushToast('error', t('app.fileOpenError', { error: err.message }));
       }
     }
   };
@@ -1915,6 +1925,8 @@ export const App: React.FC = () => {
             }}
             onRefreshTree={handleRefreshTree}
             onSelectHeading={handleSelectHeading}
+            onNotify={pushToast}
+            onConfirm={requestConfirm}
           />
         </div>
 
@@ -2113,6 +2125,7 @@ export const App: React.FC = () => {
         historyStats={historyStats}
         onUpdateHistorySettings={typeof window !== 'undefined' && window.electronAPI?.historyUpdateSettings ? handleUpdateHistorySettings : undefined}
         onClearAllHistory={typeof window !== 'undefined' && window.electronAPI?.historyClearAll ? handleClearAllHistory : undefined}
+        onConfirm={requestConfirm}
       />
 
       {/* Version History Modal */}
@@ -2126,6 +2139,7 @@ export const App: React.FC = () => {
         onRestored={handleHistoryRestored}
         onOpenCopy={handleHistoryOpenCopy}
         onRecovered={handleHistoryRecovered}
+        onConfirm={requestConfirm}
       />
 
       {/* Unsaved Workspace / Window Changes Modal (Task 2) */}
@@ -2136,6 +2150,14 @@ export const App: React.FC = () => {
         onDiscardAndClose={handleDiscardAndClose}
         onCancel={handleCancelUnsavedModal}
       />
+
+      {/* Non-blocking Confirm Modal & Toast Notifications */}
+      <ConfirmModal
+        options={confirmState}
+        onConfirm={handleConfirm}
+        onCancel={handleCancel}
+      />
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 };

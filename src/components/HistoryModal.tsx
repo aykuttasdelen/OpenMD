@@ -27,6 +27,7 @@ import {
   formatRelativeTimestamp,
 } from '../utils/historyUtils';
 import { getBasename } from '../utils/markdownUtils';
+import type { ConfirmOptions } from '../hooks/useConfirm';
 
 export interface HistoryModalProps {
   isOpen: boolean;
@@ -38,6 +39,7 @@ export interface HistoryModalProps {
   onRestored: (filePath: string, restoredContent: string) => void;
   onOpenCopy: (title: string, content: string) => void;
   onRecovered: (result: RecoverFileResult) => void;
+  onConfirm: (options: ConfirmOptions) => Promise<boolean>;
 }
 
 type HistoryTab = 'current' | 'deleted';
@@ -90,6 +92,7 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
   onRestored,
   onOpenCopy,
   onRecovered,
+  onConfirm,
 }) => {
   const { language, t } = useTranslation();
 
@@ -406,7 +409,13 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
     const targetPath = activeFilePath;
     const targetSnapshotId = selectedSnapshot.id;
     const contentBeforeRestore = activeContent;
-    if (!window.confirm(t('history.restoreConfirm'))) return;
+    const confirmed = await onConfirm({
+      title: t('history.restoreBtn'),
+      message: t('history.restoreConfirm'),
+      confirmLabel: t('history.restoreBtn'),
+      destructive: true,
+    });
+    if (!confirmed) return;
     if (!isSessionActive(session)) return;
 
     setBusyAction('restoring');
@@ -435,7 +444,12 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
     if (!api || snapshots.length === 0 || isBusy) return;
     const session = openSessionRef.current;
     const targetFileId = selectedSnapshot?.fileId ?? snapshots[0].fileId;
-    if (!window.confirm(t('history.clearFileHistoryConfirm'))) return;
+    const confirmed = await onConfirm({
+      title: t('history.clearFileHistory'),
+      message: t('history.clearFileHistoryConfirm'),
+      destructive: true,
+    });
+    if (!confirmed) return;
     if (!isSessionActive(session)) return;
 
     setBusyAction('deleting');
@@ -464,7 +478,12 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
     if (!api || !selectedDeletedFile || isBusy) return;
     const session = openSessionRef.current;
     const target = selectedDeletedFile;
-    if (!window.confirm(t('history.removeDeletedConfirm', { name: target.fileName }))) return;
+    const confirmed = await onConfirm({
+      title: t('history.removeDeletedHistory'),
+      message: t('history.removeDeletedConfirm', { name: target.fileName }),
+      destructive: true,
+    });
+    if (!confirmed) return;
     if (!isSessionActive(session)) return;
 
     setBusyAction('deleting');

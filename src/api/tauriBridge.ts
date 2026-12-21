@@ -5,6 +5,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   AppDiagnostics,
+  ElectronAPI,
   FileItem,
   OCRProgress,
   OCRResult,
@@ -470,7 +471,18 @@ export const tauriAPI = {
 // Initialize bridge on window
 if (typeof window !== 'undefined') {
   if (isTauri()) {
+    (window as any).openmdAPI = tauriAPI;
     (window as any).electronAPI = tauriAPI;
     (window as any).tauriAPI = tauriAPI;
+  } else if ((window as any).electronAPI && !(window as any).openmdAPI) {
+    (window as any).openmdAPI = (window as any).electronAPI;
   }
+}
+
+/**
+ * Returns the active desktop bridge API (`window.openmdAPI` or legacy `window.electronAPI`).
+ */
+export function getOpenMDAPI(): ElectronAPI | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return window.openmdAPI ?? window.electronAPI;
 }

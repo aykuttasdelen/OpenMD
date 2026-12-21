@@ -300,7 +300,13 @@ export const translations: Record<Language, Translations> = {
     'errorBoundary.desc': 'Uygulama beklenmeyen bir hatayla karşılaştı. Uygulamayı yeniden yükleyebilir veya hata detaylarını kopyalayabilirsiniz.',
     'errorBoundary.reload': 'Yeniden Yükle',
     'errorBoundary.copyDetails': 'Hata Detaylarını Kopyala',
-    'errorBoundary.copied': 'Kopyalandı'
+    'errorBoundary.copied': 'Kopyalandı',
+
+    // Common & Toast
+    'common.confirm': 'Onayla',
+    'common.cancel': 'İptal',
+    'common.close': 'Kapat',
+    'toast.dismiss': 'Kapat'
   },
   en: {
     // App
@@ -597,7 +603,13 @@ export const translations: Record<Language, Translations> = {
     'errorBoundary.desc': 'The application encountered an unexpected error. You can reload the app or copy the error details.',
     'errorBoundary.reload': 'Reload',
     'errorBoundary.copyDetails': 'Copy Error Details',
-    'errorBoundary.copied': 'Copied'
+    'errorBoundary.copied': 'Copied',
+
+    // Common & Toast
+    'common.confirm': 'Confirm',
+    'common.cancel': 'Cancel',
+    'common.close': 'Close',
+    'toast.dismiss': 'Dismiss'
   }
 };
 
