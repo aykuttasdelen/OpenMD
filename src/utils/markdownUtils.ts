@@ -243,6 +243,56 @@ export function resolvePreviewImageSrc(
   return resolveRelativeImagePath(src, effectiveBaseDir);
 }
 
+const CONTROL_AND_SPACE_RE = /[\u0000-\u001f\u007f\s]+/g;
+const SAFE_URL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:', 'openmd-asset:']);
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,/i;
+const EXTERNAL_LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+
+/**
+ * Sanitizes Markdown link and image URLs for ReactMarkdown's urlTransform.
+ * Strips ASCII control chars and whitespace before checking the protocol allowlist.
+ * Note: resolvePreviewImageSrc still blocks raw openmd-asset:// URLs inside <img> tags.
+ */
+export function sanitizeMarkdownUrl(url: string): string {
+  if (!url) return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+
+  const normalized = trimmed.replace(CONTROL_AND_SPACE_RE, '').toLowerCase();
+  const schemeMatch = normalized.match(/^([a-z][a-z0-9+.-]*:)/);
+  if (!schemeMatch) {
+    return trimmed;
+  }
+
+  const protocol = schemeMatch[1];
+  if (protocol === 'data:') {
+    return SAFE_DATA_IMAGE_RE.test(trimmed) ? trimmed : '';
+  }
+
+  if (SAFE_URL_PROTOCOLS.has(protocol)) {
+    return trimmed.toLowerCase().startsWith(protocol) ? trimmed : '';
+  }
+
+  return '';
+}
+
+/**
+ * Returns a sanitized external URL only for http:, https:, or mailto: links.
+ * Returns null for anchors, relative paths, and blocked or non-external schemes.
+ */
+export function getExternalLinkHref(href: string | undefined): string | null {
+  if (!href) return null;
+  const sanitized = sanitizeMarkdownUrl(href);
+  if (!sanitized) return null;
+
+  try {
+    const parsed = new URL(sanitized);
+    return EXTERNAL_LINK_PROTOCOLS.has(parsed.protocol) ? sanitized : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Validates if a file name is a Markdown file (.md or .mdx)
  */

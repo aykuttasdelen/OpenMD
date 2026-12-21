@@ -149,6 +149,7 @@ export interface ElectronAPI {
   deleteFile: (filePath: string) => Promise<boolean>;
   renameFile: (oldPath: string, newPath: string) => Promise<boolean>;
   showInFolder: (filePath: string) => Promise<void>;
+  openExternalUrl: (url: string) => Promise<void>;
   getAvailablePath: (dirPath: string, fileName: string) => Promise<string>;
   exportPDF: (htmlContent?: string, defaultTitle?: string) => Promise<boolean>;
   saveHTMLFile: (htmlContent: string, defaultName?: string, defaultDir?: string | null) => Promise<string | null>;

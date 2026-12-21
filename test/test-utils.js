@@ -15,6 +15,8 @@ import {
   resolveRelativeImagePath,
   buildOpenmdAssetUrl,
   resolvePreviewImageSrc,
+  sanitizeMarkdownUrl,
+  getExternalLinkHref,
   getNextUntitledTitle
 } from '../src/utils/markdownUtils.ts';
 
@@ -824,6 +826,58 @@ assert.strictEqual(
   'In web mode, relative paths must fall back to resolveRelativeImagePath'
 );
 console.log('✓ buildOpenmdAssetUrl and resolvePreviewImageSrc test passed');
+
+// Test 21: sanitizeMarkdownUrl and getExternalLinkHref
+const blockedUrls = [
+  'javascript:alert(1)',
+  '  JaVaScRiPt:alert(1)',
+  '\tjava\nscript:alert(1)',
+  '\u0000javascript:alert(1)',
+  'ht\ttps://example.com',
+  'vbscript:msgbox(1)',
+  'data:text/html,<script>alert(1)</script>',
+  'data:image/svg+xml;base64,PHN2Zz4='
+];
+for (const url of blockedUrls) {
+  assert.strictEqual(
+    sanitizeMarkdownUrl(url),
+    '',
+    `sanitizeMarkdownUrl must block ${JSON.stringify(url)}`
+  );
+}
+
+const allowedUrls = [
+  'https://example.com',
+  'http://localhost:3000/a',
+  'mailto:test@example.com',
+  '#section-1',
+  './assets/img.png',
+  '../doc.md',
+  'openmd-asset://localhost/image?src=a.png',
+  'data:image/png;base64,abc123=='
+];
+for (const url of allowedUrls) {
+  assert.strictEqual(
+    sanitizeMarkdownUrl(url),
+    url,
+    `sanitizeMarkdownUrl must allow ${JSON.stringify(url)}`
+  );
+}
+
+assert.strictEqual(getExternalLinkHref('https://example.com'), 'https://example.com');
+assert.strictEqual(getExternalLinkHref('http://localhost:3000/a'), 'http://localhost:3000/a');
+assert.strictEqual(getExternalLinkHref('mailto:test@example.com'), 'mailto:test@example.com');
+assert.strictEqual(getExternalLinkHref('#section-1'), null);
+assert.strictEqual(getExternalLinkHref('./assets/img.png'), null);
+assert.strictEqual(getExternalLinkHref('../doc.md'), null);
+assert.strictEqual(getExternalLinkHref('javascript:alert(1)'), null);
+assert.strictEqual(getExternalLinkHref('vbscript:msgbox(1)'), null);
+assert.strictEqual(getExternalLinkHref('data:text/html,<script>alert(1)</script>'), null);
+assert.strictEqual(getExternalLinkHref('data:image/png;base64,abc123=='), null);
+assert.strictEqual(getExternalLinkHref('openmd-asset://localhost/image?src=a.png'), null);
+assert.strictEqual(getExternalLinkHref(undefined), null);
+assert.strictEqual(getExternalLinkHref(''), null);
+console.log('✓ sanitizeMarkdownUrl and getExternalLinkHref test passed');
 
 console.log('\nAll automated tests passed successfully! 🎉');
 

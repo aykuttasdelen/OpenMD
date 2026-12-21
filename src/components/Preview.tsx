@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -6,7 +6,12 @@ import rehypeKatex from 'rehype-katex';
 import rehypeHighlight from 'rehype-highlight';
 import mermaid from 'mermaid';
 import { Copy, Check, Info, Lightbulb, AlertTriangle, ShieldAlert, AlertCircle } from 'lucide-react';
-import { getDirname, resolvePreviewImageSrc } from '../utils/markdownUtils';
+import {
+  getDirname,
+  getExternalLinkHref,
+  resolvePreviewImageSrc,
+  sanitizeMarkdownUrl
+} from '../utils/markdownUtils';
 import { useTranslation } from '../i18n/LanguageContext';
 
 interface PreviewProps {
@@ -20,32 +25,74 @@ interface PreviewProps {
   onToggleTask?: (taskIndex: number, checked: boolean) => void;
 }
 
+const MAX_MERMAID_CACHE = 50;
+const mermaidSvgCache = new Map<string, string>();
+const REMARK_PLUGINS = [remarkGfm, remarkMath];
+const REHYPE_PLUGINS = [rehypeKatex, rehypeHighlight];
+
+function getCachedMermaidSvg(key: string): string | undefined {
+  const cached = mermaidSvgCache.get(key);
+  if (cached !== undefined) {
+    mermaidSvgCache.delete(key);
+    mermaidSvgCache.set(key, cached);
+  }
+  return cached;
+}
+
+function setCachedMermaidSvg(key: string, svg: string): void {
+  if (mermaidSvgCache.has(key)) {
+    mermaidSvgCache.delete(key);
+  } else if (mermaidSvgCache.size >= MAX_MERMAID_CACHE) {
+    const oldestKey = mermaidSvgCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      mermaidSvgCache.delete(oldestKey);
+    }
+  }
+  mermaidSvgCache.set(key, svg);
+}
+
 // Mermaid diagram renderer
 const MermaidDiagram: React.FC<{ code: string; isDark: boolean }> = ({ code, isDark }) => {
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
-  const [svgContent, setSvgContent] = useState<string>('');
+  const cacheKey = `${isDark ? 'd' : 'l'}:${code}`;
+  const [svgContent, setSvgContent] = useState<string>(() => getCachedMermaidSvg(cacheKey) ?? '');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const cached = getCachedMermaidSvg(cacheKey);
+    if (cached !== undefined) {
+      setSvgContent(cached);
+      setError(null);
+      return;
+    }
+
+    let cancelled = false;
     mermaid.initialize({
       startOnLoad: false,
       theme: isDark ? 'dark' : 'default',
-      securityLevel: 'loose',
+      securityLevel: 'strict',
       fontFamily: 'var(--font-ui)'
     });
 
     const id = `mermaid-${Math.random().toString(36).substring(2, 9)}`;
     mermaid.render(id, code)
       .then(result => {
+        if (cancelled) return;
+        setCachedMermaidSvg(cacheKey, result.svg);
         setSvgContent(result.svg);
         setError(null);
       })
       .catch(err => {
+        if (cancelled) return;
         console.warn('Mermaid render error:', err);
         setError(t('preview.diagramError'));
       });
-  }, [code, isDark, t]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [cacheKey, code, isDark, t]);
 
   if (error) {
     return (
@@ -144,8 +191,6 @@ function cleanCalloutChildren(children: React.ReactNode, tag: string): React.Rea
   });
 }
 
-const passthroughUrlTransform = (url: string) => url;
-
 // Renders preview images via zero-copy openmd-asset:// in Tauri mode or relative path fallback on web
 const PreviewImage: React.FC<{
   src?: string;
@@ -204,175 +249,254 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
 }) => {
   const isDark = theme === 'dark' || (theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   const [lightboxImg, setLightboxImg] = useState<{ src: string; alt: string } | null>(null);
-  let taskCounter = 0;
+  const deferredContent = useDeferredValue(content);
+
+  const components = useMemo(() => {
+    const activeDir = activeFilePath ? getDirname(activeFilePath) : undefined;
+    const effectiveBaseDir = activeDir || baseDir || rootPath;
+    const searchDirs = [activeDir, baseDir, rootPath].filter(Boolean).join('\n') || undefined;
+
+    return {
+      // Safe link handling: internal #hash scroll, external opener, block unsafe/relative navigation
+      a({ node: _node, href, children, ...props }: any) {
+        if (typeof href === 'string' && href.startsWith('#')) {
+          return (
+            <a
+              {...props}
+              href={href}
+              onClick={(e) => {
+                e.preventDefault();
+                const container = e.currentTarget.closest('.preview-scroll-container') as HTMLElement | null;
+                if (!container) return;
+                const rawId = href.slice(1);
+                if (!rawId) {
+                  container.scrollTo({ top: 0, behavior: 'smooth' });
+                  return;
+                }
+                let targetId = rawId;
+                try {
+                  targetId = decodeURIComponent(rawId);
+                } catch {
+                  targetId = rawId;
+                }
+                const target = Array.from(container.querySelectorAll<HTMLElement>('[id]'))
+                  .find((el) => el.id === targetId);
+                if (target) {
+                  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+              }}
+            >
+              {children}
+            </a>
+          );
+        }
+
+        const safeHref = getExternalLinkHref(href);
+        if (safeHref) {
+          return (
+            <a
+              {...props}
+              href={safeHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => {
+                e.preventDefault();
+                if (window.electronAPI?.openExternalUrl) {
+                  void window.electronAPI.openExternalUrl(safeHref).catch((err) => {
+                    console.warn('Failed to open external URL:', err);
+                  });
+                } else {
+                  window.open(safeHref, '_blank', 'noopener,noreferrer');
+                }
+              }}
+            >
+              {children}
+            </a>
+          );
+        }
+
+        return (
+          <a
+            {...props}
+            href={undefined}
+            onClick={(e) => e.preventDefault()}
+          >
+            {children}
+          </a>
+        );
+      },
+
+      // Interactive Task Checkboxes (indexed from DOM order so memoized components stay accurate)
+      input({ node: _node, checked, disabled: _disabled, ...props }: any) {
+        if (props.type === 'checkbox') {
+          return (
+            <input
+              {...props}
+              type="checkbox"
+              checked={Boolean(checked)}
+              onChange={(e) => {
+                if (!onToggleTask) return;
+                const container = e.currentTarget.closest('.preview-scroll-container');
+                const checkboxes = container
+                  ? Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+                  : [];
+                const currentIndex = checkboxes.indexOf(e.currentTarget);
+                if (currentIndex >= 0) {
+                  onToggleTask(currentIndex, e.target.checked);
+                }
+              }}
+              style={{ cursor: onToggleTask ? 'pointer' : 'default', marginRight: 8 }}
+            />
+          );
+        }
+        return <input {...props} />;
+      },
+
+      // Custom code block renderer (wrapped inside pre)
+      pre({ children }: any) {
+        const codeEl = React.isValidElement(children) ? (children as React.ReactElement<any>) : null;
+        if (codeEl) {
+          const className = codeEl.props?.className || '';
+          const match = /language-(\w+)/.exec(className);
+          const lang = match ? match[1] : undefined;
+          const codeChildren = codeEl.props?.children;
+          const rawCode = extractCodeText(codeChildren);
+
+          return (
+            <CodeBlock
+              language={lang}
+              className={className}
+              rawCode={rawCode}
+              isDark={isDark}
+            >
+              {codeChildren}
+            </CodeBlock>
+          );
+        }
+
+        const rawCode = extractCodeText(children);
+        return (
+          <CodeBlock
+            rawCode={rawCode}
+            isDark={isDark}
+          >
+            {children}
+          </CodeBlock>
+        );
+      },
+
+      // Standard inline code tags
+      code({ node: _node, className, children, ...props }: any) {
+        return (
+          <code className={className} {...props}>
+            {children}
+          </code>
+        );
+      },
+
+      // Responsive image renderer with local asset resolution & auto-fallback
+      img({ node: _node, src, alt, ...props }: any) {
+        return (
+          <PreviewImage
+            src={src}
+            alt={alt}
+            effectiveBaseDir={effectiveBaseDir}
+            searchDirs={searchDirs}
+            onImageClick={(imgSrc, imgAlt) => setLightboxImg({ src: imgSrc, alt: imgAlt })}
+            {...props}
+          />
+        );
+      },
+
+      // Custom blockquote / GitHub alerts with tag cleanup
+      blockquote({ children }: any) {
+        const textContent = React.Children.toArray(children)
+          .map(child => (typeof child === 'object' && child !== null && 'props' in (child as any) ? (child as any).props.children : ''))
+          .join(' ');
+
+        if (typeof textContent === 'string') {
+          const match = textContent.match(/\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i);
+          if (match) {
+            const type = match[1].toUpperCase();
+            switch (type) {
+              case 'NOTE':
+                return (
+                  <div className="callout callout-note">
+                    <div className="callout-header">
+                      <Info size={16} />
+                      <span>Not</span>
+                    </div>
+                    <div>{cleanCalloutChildren(children, 'NOTE')}</div>
+                  </div>
+                );
+              case 'TIP':
+                return (
+                  <div className="callout callout-tip">
+                    <div className="callout-header">
+                      <Lightbulb size={16} />
+                      <span>İpucu</span>
+                    </div>
+                    <div>{cleanCalloutChildren(children, 'TIP')}</div>
+                  </div>
+                );
+              case 'IMPORTANT':
+                return (
+                  <div className="callout callout-important">
+                    <div className="callout-header">
+                      <AlertCircle size={16} />
+                      <span>Önemli</span>
+                    </div>
+                    <div>{cleanCalloutChildren(children, 'IMPORTANT')}</div>
+                  </div>
+                );
+              case 'WARNING':
+                return (
+                  <div className="callout callout-warning">
+                    <div className="callout-header">
+                      <AlertTriangle size={16} />
+                      <span>Uyarı</span>
+                    </div>
+                    <div>{cleanCalloutChildren(children, 'WARNING')}</div>
+                  </div>
+                );
+              case 'CAUTION':
+                return (
+                  <div className="callout callout-caution">
+                    <div className="callout-header">
+                      <ShieldAlert size={16} />
+                      <span>Dikkat</span>
+                    </div>
+                    <div>{cleanCalloutChildren(children, 'CAUTION')}</div>
+                  </div>
+                );
+            }
+          }
+        }
+
+        return <blockquote>{children}</blockquote>;
+      },
+
+      // Table wrapper
+      table({ children }: any) {
+        return (
+          <div style={{ overflowX: 'auto', margin: '1.4em 0' }}>
+            <table>{children}</table>
+          </div>
+        );
+      }
+    };
+  }, [isDark, activeFilePath, baseDir, rootPath, onToggleTask]);
 
   return (
     <div className="preview-scroll-container" ref={scrollRef}>
       <div className="preview-content" style={{ fontSize: `${fontSize}px` }}>
         <ReactMarkdown
-          urlTransform={passthroughUrlTransform}
-          remarkPlugins={[remarkGfm, remarkMath]}
-          rehypePlugins={[rehypeKatex, rehypeHighlight]}
-          components={{
-            // Interactive Task Checkboxes
-            input({ node, checked, disabled, ...props }: any) {
-              if (props.type === 'checkbox') {
-                const currentIndex = taskCounter++;
-                return (
-                  <input
-                    type="checkbox"
-                    checked={Boolean(checked)}
-                    onChange={(e) => {
-                      if (onToggleTask) {
-                        onToggleTask(currentIndex, e.target.checked);
-                      }
-                    }}
-                    style={{ cursor: onToggleTask ? 'pointer' : 'default', marginRight: 8 }}
-                    {...props}
-                  />
-                );
-              }
-              return <input {...props} />;
-            },
-
-            // Custom code block renderer (wrapped inside pre)
-            pre({ children }: any) {
-              const codeEl = React.isValidElement(children) ? (children as React.ReactElement<any>) : null;
-              if (codeEl) {
-                const className = codeEl.props?.className || '';
-                const match = /language-(\w+)/.exec(className);
-                const lang = match ? match[1] : undefined;
-                const codeChildren = codeEl.props?.children;
-                const rawCode = extractCodeText(codeChildren);
-
-                return (
-                  <CodeBlock
-                    language={lang}
-                    className={className}
-                    rawCode={rawCode}
-                    isDark={isDark}
-                  >
-                    {codeChildren}
-                  </CodeBlock>
-                );
-              }
-
-              const rawCode = extractCodeText(children);
-              return (
-                <CodeBlock
-                  rawCode={rawCode}
-                  isDark={isDark}
-                >
-                  {children}
-                </CodeBlock>
-              );
-            },
-
-            // Standard inline code tags
-            code({ node, className, children, ...props }: any) {
-              return (
-                <code className={className} {...props}>
-                  {children}
-                </code>
-              );
-            },
-
-            // Responsive image renderer with local asset resolution & auto-fallback
-            img({ node, src, alt, ...props }: any) {
-              const activeDir = activeFilePath ? getDirname(activeFilePath) : undefined;
-              const effectiveBaseDir = activeDir || baseDir || rootPath;
-              const searchDirs = [activeDir, baseDir, rootPath].filter(Boolean).join('\n') || undefined;
-              return (
-                <PreviewImage
-                  src={src}
-                  alt={alt}
-                  effectiveBaseDir={effectiveBaseDir}
-                  searchDirs={searchDirs}
-                  onImageClick={(imgSrc, imgAlt) => setLightboxImg({ src: imgSrc, alt: imgAlt })}
-                  {...props}
-                />
-              );
-            },
-
-            // Custom blockquote / GitHub alerts with tag cleanup
-            blockquote({ children }) {
-              const textContent = React.Children.toArray(children)
-                .map(child => (typeof child === 'object' && 'props' in (child as any) ? (child as any).props.children : ''))
-                .join(' ');
-
-              if (typeof textContent === 'string') {
-                const match = textContent.match(/\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i);
-                if (match) {
-                  const type = match[1].toUpperCase();
-                  switch (type) {
-                    case 'NOTE':
-                      return (
-                        <div className="callout callout-note">
-                          <div className="callout-header">
-                            <Info size={16} />
-                            <span>Not</span>
-                          </div>
-                          <div>{cleanCalloutChildren(children, 'NOTE')}</div>
-                        </div>
-                      );
-                    case 'TIP':
-                      return (
-                        <div className="callout callout-tip">
-                          <div className="callout-header">
-                            <Lightbulb size={16} />
-                            <span>İpucu</span>
-                          </div>
-                          <div>{cleanCalloutChildren(children, 'TIP')}</div>
-                        </div>
-                      );
-                    case 'IMPORTANT':
-                      return (
-                        <div className="callout callout-important">
-                          <div className="callout-header">
-                            <AlertCircle size={16} />
-                            <span>Önemli</span>
-                          </div>
-                          <div>{cleanCalloutChildren(children, 'IMPORTANT')}</div>
-                        </div>
-                      );
-                    case 'WARNING':
-                      return (
-                        <div className="callout callout-warning">
-                          <div className="callout-header">
-                            <AlertTriangle size={16} />
-                            <span>Uyarı</span>
-                          </div>
-                          <div>{cleanCalloutChildren(children, 'WARNING')}</div>
-                        </div>
-                      );
-                    case 'CAUTION':
-                      return (
-                        <div className="callout callout-caution">
-                          <div className="callout-header">
-                            <ShieldAlert size={16} />
-                            <span>Dikkat</span>
-                          </div>
-                          <div>{cleanCalloutChildren(children, 'CAUTION')}</div>
-                        </div>
-                      );
-                  }
-                }
-              }
-
-              return <blockquote>{children}</blockquote>;
-            },
-
-            // Table wrapper
-            table({ children }) {
-              return (
-                <div style={{ overflowX: 'auto', margin: '1.4em 0' }}>
-                  <table>{children}</table>
-                </div>
-              );
-            }
-          }}
+          urlTransform={sanitizeMarkdownUrl}
+          remarkPlugins={REMARK_PLUGINS}
+          rehypePlugins={REHYPE_PLUGINS}
+          components={components}
         >
-          {content}
+          {deferredContent}
         </ReactMarkdown>
       </div>
 

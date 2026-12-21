@@ -2,6 +2,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   AppDiagnostics,
   FileItem,
@@ -17,7 +18,7 @@ import {
   RecoverFileResult,
   SessionDraftRecord,
 } from '../types/electron';
-import { escapeHtml } from '../utils/markdownUtils';
+import { escapeHtml, getExternalLinkHref } from '../utils/markdownUtils';
 
 function subscribeEvent<T>(
   eventName: string,
@@ -155,6 +156,14 @@ export const tauriAPI = {
 
   showInFolder: async (filePath: string): Promise<void> => {
     return invoke<void>('show_in_folder', { filePath });
+  },
+
+  openExternalUrl: async (url: string): Promise<void> => {
+    const safeUrl = getExternalLinkHref(url);
+    if (!safeUrl) {
+      return;
+    }
+    await openUrl(safeUrl);
   },
 
   exportPDF: async (
