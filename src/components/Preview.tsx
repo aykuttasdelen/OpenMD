@@ -1,14 +1,12 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
-import rehypeKatex from 'rehype-katex';
 import rehypeHighlight from 'rehype-highlight';
-import mermaid from 'mermaid';
 import { Copy, Check, Info, Lightbulb, AlertTriangle, ShieldAlert, AlertCircle } from 'lucide-react';
 import {
   getDirname,
   getExternalLinkHref,
+  hasMathSyntax,
   resolvePreviewImageSrc,
   sanitizeMarkdownUrl
 } from '../utils/markdownUtils';
@@ -27,8 +25,53 @@ interface PreviewProps {
 
 const MAX_MERMAID_CACHE = 50;
 const mermaidSvgCache = new Map<string, string>();
-const REMARK_PLUGINS = [remarkGfm, remarkMath];
-const REHYPE_PLUGINS = [rehypeKatex, rehypeHighlight];
+const BASE_REMARK_PLUGINS = [remarkGfm];
+const BASE_REHYPE_PLUGINS = [rehypeHighlight];
+
+type MermaidApi = typeof import('mermaid')['default'];
+type MathPlugins = {
+  remarkMath: typeof import('remark-math')['default'];
+  rehypeKatex: typeof import('rehype-katex')['default'];
+};
+
+let mermaidPromise: Promise<MermaidApi> | null = null;
+let mathPluginsPromise: Promise<MathPlugins> | null = null;
+let loadedMathPlugins: MathPlugins | null = null;
+
+function loadMermaid(): Promise<MermaidApi> {
+  if (!mermaidPromise) {
+    mermaidPromise = import('mermaid')
+      .then((mod) => mod.default)
+      .catch((err) => {
+        mermaidPromise = null;
+        throw err;
+      });
+  }
+  return mermaidPromise;
+}
+
+function loadMathPlugins(): Promise<MathPlugins> {
+  if (!mathPluginsPromise) {
+    mathPluginsPromise = Promise.all([
+      import('remark-math'),
+      import('rehype-katex'),
+      import('katex/dist/katex.min.css'),
+    ])
+      .then(([remarkMathMod, rehypeKatexMod]) => {
+        const plugins: MathPlugins = {
+          remarkMath: remarkMathMod.default,
+          rehypeKatex: rehypeKatexMod.default,
+        };
+        loadedMathPlugins = plugins;
+        return plugins;
+      })
+      .catch((err) => {
+        mathPluginsPromise = null;
+        throw err;
+      });
+  }
+  return mathPluginsPromise;
+}
 
 function getCachedMermaidSvg(key: string): string | undefined {
   const cached = mermaidSvgCache.get(key);
@@ -68,22 +111,26 @@ const MermaidDiagram: React.FC<{ code: string; isDark: boolean }> = ({ code, isD
     }
 
     let cancelled = false;
-    mermaid.initialize({
-      startOnLoad: false,
-      theme: isDark ? 'dark' : 'default',
-      securityLevel: 'strict',
-      fontFamily: 'var(--font-ui)'
-    });
-
-    const id = `mermaid-${Math.random().toString(36).substring(2, 9)}`;
-    mermaid.render(id, code)
-      .then(result => {
+    loadMermaid()
+      .then((mermaid) => {
         if (cancelled) return;
+        mermaid.initialize({
+          startOnLoad: false,
+          theme: isDark ? 'dark' : 'default',
+          securityLevel: 'strict',
+          fontFamily: 'var(--font-ui)'
+        });
+
+        const id = `mermaid-${Math.random().toString(36).substring(2, 9)}`;
+        return mermaid.render(id, code);
+      })
+      .then((result) => {
+        if (cancelled || !result) return;
         setCachedMermaidSvg(cacheKey, result.svg);
         setSvgContent(result.svg);
         setError(null);
       })
-      .catch(err => {
+      .catch((err) => {
         if (cancelled) return;
         console.warn('Mermaid render error:', err);
         setError(t('preview.diagramError'));
@@ -250,6 +297,36 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
   const isDark = theme === 'dark' || (theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   const [lightboxImg, setLightboxImg] = useState<{ src: string; alt: string } | null>(null);
   const deferredContent = useDeferredValue(content);
+  const mathNeeded = useMemo(() => hasMathSyntax(deferredContent), [deferredContent]);
+  const [mathPlugins, setMathPlugins] = useState<MathPlugins | null>(() => loadedMathPlugins);
+
+  useEffect(() => {
+    if (!mathNeeded || mathPlugins) return;
+    let cancelled = false;
+    loadMathPlugins()
+      .then((plugins) => {
+        if (!cancelled) {
+          setMathPlugins(plugins);
+        }
+      })
+      .catch((err) => {
+        console.warn('Failed to load math/KaTeX plugins:', err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mathNeeded, mathPlugins]);
+
+  const remarkPlugins = useMemo(
+    () => (mathNeeded && mathPlugins ? [remarkGfm, mathPlugins.remarkMath] : BASE_REMARK_PLUGINS),
+    [mathNeeded, mathPlugins]
+  );
+
+  const rehypePlugins = useMemo(
+    () => (mathNeeded && mathPlugins ? [mathPlugins.rehypeKatex, rehypeHighlight] : BASE_REHYPE_PLUGINS),
+    [mathNeeded, mathPlugins]
+  );
 
   const components = useMemo(() => {
     const activeDir = activeFilePath ? getDirname(activeFilePath) : undefined;
@@ -492,8 +569,8 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
       <div className="preview-content" style={{ fontSize: `${fontSize}px` }}>
         <ReactMarkdown
           urlTransform={sanitizeMarkdownUrl}
-          remarkPlugins={REMARK_PLUGINS}
-          rehypePlugins={REHYPE_PLUGINS}
+          remarkPlugins={remarkPlugins}
+          rehypePlugins={rehypePlugins}
           components={components}
         >
           {deferredContent}

@@ -293,6 +293,17 @@ export function getExternalLinkHref(href: string | undefined): string | null {
   }
 }
 
+const HAS_MATH_SYNTAX_RE = /\$\$|\$|\\\[|\\\(/;
+
+/**
+ * Checks whether Markdown content contains inline or display math delimiters
+ * so KaTeX and math plugins can be lazy-loaded only when needed.
+ */
+export function hasMathSyntax(content: string): boolean {
+  if (!content) return false;
+  return HAS_MATH_SYNTAX_RE.test(content);
+}
+
 /**
  * Validates if a file name is a Markdown file (.md or .mdx)
  */

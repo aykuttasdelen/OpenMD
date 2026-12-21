@@ -17,7 +17,8 @@ import {
   resolvePreviewImageSrc,
   sanitizeMarkdownUrl,
   getExternalLinkHref,
-  getNextUntitledTitle
+  getNextUntitledTitle,
+  hasMathSyntax
 } from '../src/utils/markdownUtils.ts';
 
 console.log('--- Testing Markdown Utilities ---');
@@ -878,6 +879,38 @@ assert.strictEqual(getExternalLinkHref('openmd-asset://localhost/image?src=a.png
 assert.strictEqual(getExternalLinkHref(undefined), null);
 assert.strictEqual(getExternalLinkHref(''), null);
 console.log('✓ sanitizeMarkdownUrl and getExternalLinkHref test passed');
+
+// Test 22: hasMathSyntax detection for lazy KaTeX loading
+assert.strictEqual(hasMathSyntax(''), false, 'Empty content must not trigger math loading');
+assert.strictEqual(
+  hasMathSyntax('# Heading\n\nPlain text with **bold**, [link](https://example.com), and `code`.'),
+  false,
+  'Plain markdown without math delimiters must not trigger math loading'
+);
+assert.strictEqual(hasMathSyntax('Inline math $x^2 + y^2 = z^2$ here'), true, 'Inline $...$ must be detected');
+assert.strictEqual(hasMathSyntax('Block math\n$$\n\\int_0^1 x\\,dx\n$$'), true, 'Block $$...$$ must be detected');
+assert.strictEqual(hasMathSyntax('LaTeX inline \\(a + b\\)'), true, 'LaTeX \\(...\\) must be detected');
+assert.strictEqual(hasMathSyntax('LaTeX display \\[a + b\\]'), true, 'LaTeX \\[...\\] must be detected');
+console.log('✓ hasMathSyntax test passed');
+
+// Test 23: Offline font cleanup & lazy Mermaid/KaTeX imports
+const indexHtmlContent = await fs.readFile(path.resolve('index.html'), 'utf-8');
+assert(!/fonts\.googleapis\.com/i.test(indexHtmlContent), 'index.html must not reference fonts.googleapis.com');
+assert(!/fonts\.gstatic\.com/i.test(indexHtmlContent), 'index.html must not reference fonts.gstatic.com');
+
+const indexCssContent = await fs.readFile(path.resolve('src/index.css'), 'utf-8');
+assert(!/katex\/dist\/katex\.min\.css/.test(indexCssContent), 'src/index.css must not statically import katex.min.css');
+assert(/highlight\.js\/styles\/github-dark\.css/.test(indexCssContent), 'src/index.css must keep highlight.js theme');
+
+const previewSource = await fs.readFile(path.resolve('src/components/Preview.tsx'), 'utf-8');
+assert(!/^\s*import\s+mermaid\s+from\s+['"]mermaid['"]/m.test(previewSource), 'Preview.tsx must not statically import mermaid');
+assert(!/^\s*import\s+remarkMath\s+from\s+['"]remark-math['"]/m.test(previewSource), 'Preview.tsx must not statically import remark-math');
+assert(!/^\s*import\s+rehypeKatex\s+from\s+['"]rehype-katex['"]/m.test(previewSource), 'Preview.tsx must not statically import rehype-katex');
+assert(/import\(\s*['"]mermaid['"]\s*\)/.test(previewSource), 'Preview.tsx must dynamically import mermaid');
+assert(/import\(\s*['"]remark-math['"]\s*\)/.test(previewSource), 'Preview.tsx must dynamically import remark-math');
+assert(/import\(\s*['"]rehype-katex['"]\s*\)/.test(previewSource), 'Preview.tsx must dynamically import rehype-katex');
+assert(/import\(\s*['"]katex\/dist\/katex\.min\.css['"]\s*\)/.test(previewSource), 'Preview.tsx must dynamically import katex CSS');
+console.log('✓ Offline fonts & lazy Mermaid/KaTeX source guards test passed');
 
 console.log('\nAll automated tests passed successfully! 🎉');
 
