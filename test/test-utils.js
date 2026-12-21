@@ -794,9 +794,24 @@ assert.strictEqual(
   'blob: URLs must be preserved untouched'
 );
 assert.strictEqual(
-  resolvePreviewImageSrc('openmd-asset://localhost/image?src=ok.png', '/Users/test', '/Users/root', true),
-  'openmd-asset://localhost/image?src=ok.png',
-  'openmd-asset:// URLs must be preserved untouched'
+  resolvePreviewImageSrc('openmd-asset://localhost/image?src=/Users/victim/secret.png', '/Users/test', '/Users/root', true),
+  '',
+  'Untrusted raw openmd-asset:// URLs in Markdown must be blocked'
+);
+assert.strictEqual(
+  resolvePreviewImageSrc('  OPENMD-ASSET://localhost/image?src=ok.png', '/Users/test', '/Users/root', true),
+  '',
+  'Case/whitespace variants of openmd-asset:// URLs must be blocked'
+);
+assert.strictEqual(
+  resolvePreviewImageSrc('http://openmd-asset.localhost/image?src=ok.png', '/Users/test', '/Users/root', true),
+  '',
+  'http://openmd-asset.localhost URLs in Markdown must be blocked'
+);
+assert.strictEqual(
+  resolvePreviewImageSrc('https://openmd-asset.localhost/image?src=ok.png', '/Users/test', '/Users/root', false),
+  '',
+  'https://openmd-asset.localhost URLs in Markdown must be blocked in all modes'
 );
 assert.strictEqual(
   resolvePreviewImageSrc('assets/türkçe görsel.png', '/Users/test', '/Users/root', true),

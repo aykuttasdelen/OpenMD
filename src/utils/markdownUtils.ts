@@ -212,8 +212,9 @@ export function buildOpenmdAssetUrl(src: string, searchDirs?: string): string {
 }
 
 /**
- * Resolves a preview image src: preserves http(s), data:, blob:, and openmd-asset:// URLs,
- * uses openmd-asset:// in Tauri desktop mode, and falls back to resolveRelativeImagePath in web mode.
+ * Resolves a preview image src: preserves safe http(s), data:, and blob: URLs,
+ * blocks raw openmd-asset:// / openmd-asset.localhost URLs authored in Markdown,
+ * uses buildOpenmdAssetUrl in Tauri desktop mode, and falls back to resolveRelativeImagePath in web mode.
  */
 export function resolvePreviewImageSrc(
   src: string,
@@ -222,7 +223,14 @@ export function resolvePreviewImageSrc(
   isTauriEnv?: boolean
 ): string {
   if (!src) return '';
-  if (/^(https?:\/\/|data:|blob:|openmd-asset:\/\/)/i.test(src)) {
+  const trimmed = src.trim();
+  if (
+    /^openmd-asset:/i.test(trimmed) ||
+    /^https?:\/\/openmd-asset\.localhost(?:[/:?#]|$)/i.test(trimmed)
+  ) {
+    return '';
+  }
+  if (/^(https?:\/\/|data:|blob:)/i.test(trimmed)) {
     return src;
   }
   const inTauri =

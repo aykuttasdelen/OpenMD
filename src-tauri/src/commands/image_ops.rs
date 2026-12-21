@@ -374,10 +374,49 @@ pub fn collect_fallback_dirs(app: &tauri::AppHandle) -> Vec<PathBuf> {
     fallback_dirs
 }
 
+fn canonicalize_allowed_roots(
+    registered_dirs: &[PathBuf],
+    fallback_dirs: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for dir in registered_dirs.iter().chain(fallback_dirs.iter()) {
+        if let Ok(canon) = std::fs::canonicalize(dir)
+            && !roots.contains(&canon)
+        {
+            roots.push(canon);
+        }
+    }
+    roots
+}
+
+fn is_path_within_roots(path: &Path, roots: &[PathBuf]) -> bool {
+    roots.iter().any(|root| path.starts_with(root))
+}
+
+fn is_missing_path_within_roots(path: &Path, roots: &[PathBuf]) -> bool {
+    let mut current = Some(path);
+    while let Some(ancestor) = current {
+        if let Ok(canon) = std::fs::canonicalize(ancestor) {
+            return is_path_within_roots(&canon, roots);
+        }
+        current = ancestor.parent();
+    }
+    false
+}
+
 pub fn resolve_image_bytes(
     file_path: String,
     base_dir: Option<String>,
     fallback_dirs: Vec<PathBuf>,
+) -> Result<(Vec<u8>, &'static str), ImageResolveError> {
+    resolve_image_bytes_inner(file_path, base_dir, fallback_dirs, false)
+}
+
+fn resolve_image_bytes_inner(
+    file_path: String,
+    base_dir: Option<String>,
+    fallback_dirs: Vec<PathBuf>,
+    confined: bool,
 ) -> Result<(Vec<u8>, &'static str), ImageResolveError> {
     let mut clean_str = file_path
         .trim()
@@ -441,12 +480,47 @@ pub fn resolve_image_bytes(
         ));
     }
 
+    let registered_dirs = get_registered_asset_dirs();
+    let allowed_roots = if confined {
+        Some(canonicalize_allowed_roots(&registered_dirs, &fallback_dirs))
+    } else {
+        None
+    };
+
     let mut resolved: Option<PathBuf> = None;
 
     // 1. Check if clean_str is already an existing absolute path
     let initial_path = PathBuf::from(&clean_str);
-    if initial_path.is_absolute() && initial_path.is_file() {
-        resolved = Some(initial_path);
+    if initial_path.is_absolute() {
+        if let Some(ref roots) = allowed_roots {
+            match std::fs::canonicalize(&initial_path) {
+                Ok(canon) => {
+                    if !is_path_within_roots(&canon, roots) {
+                        return Err(ImageResolveError::InvalidOrForbidden(
+                            "Erişim izni olmayan görsel yolu.".to_string(),
+                        ));
+                    }
+                    if canon.is_file() {
+                        resolved = Some(canon);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    if !is_missing_path_within_roots(&initial_path, roots) {
+                        return Err(ImageResolveError::InvalidOrForbidden(
+                            "Erişim izni olmayan görsel yolu.".to_string(),
+                        ));
+                    }
+                }
+                Err(e) => {
+                    return Err(ImageResolveError::IoError(format!(
+                        "Görsel çözümlenemedi: {}",
+                        e
+                    )));
+                }
+            }
+        } else if initial_path.is_file() {
+            resolved = Some(initial_path);
+        }
     }
 
     // 2. Search across candidate base directories
@@ -465,8 +539,47 @@ pub fn resolve_image_bytes(
         if let Some(ref raw_dirs) = base_dir {
             for part in raw_dirs.split(['\n', ';']) {
                 let trimmed = percent_decode_repeatedly(part.trim());
-                if !trimmed.is_empty() {
-                    let p = PathBuf::from(&trimmed);
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let p = PathBuf::from(&trimmed);
+                if let Some(ref roots) = allowed_roots {
+                    if trimmed.contains('\0')
+                        || !p.is_absolute()
+                        || p.components().any(|c| matches!(c, Component::ParentDir))
+                    {
+                        return Err(ImageResolveError::InvalidOrForbidden(
+                            "Erişim izni olmayan dizin.".to_string(),
+                        ));
+                    }
+                    match std::fs::canonicalize(&p) {
+                        Ok(canon) => {
+                            if !is_path_within_roots(&canon, roots) {
+                                return Err(ImageResolveError::InvalidOrForbidden(
+                                    "Erişim izni olmayan dizin.".to_string(),
+                                ));
+                            }
+                            push_dir(canon.clone());
+                            if let Some(parent) = canon.parent()
+                                && is_path_within_roots(parent, roots)
+                            {
+                                push_dir(parent.to_path_buf());
+                            }
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                            if !is_missing_path_within_roots(&p, roots) {
+                                return Err(ImageResolveError::InvalidOrForbidden(
+                                    "Erişim izni olmayan dizin.".to_string(),
+                                ));
+                            }
+                        }
+                        Err(_) => {
+                            return Err(ImageResolveError::InvalidOrForbidden(
+                                "Erişim izni olmayan dizin.".to_string(),
+                            ));
+                        }
+                    }
+                } else {
                     push_dir(p.clone());
                     if let Some(parent) = p.parent() {
                         push_dir(parent.to_path_buf());
@@ -475,21 +588,27 @@ pub fn resolve_image_bytes(
             }
         }
 
-        for reg_dir in get_registered_asset_dirs() {
-            push_dir(reg_dir.clone());
-            if let Some(parent) = reg_dir.parent() {
-                push_dir(parent.to_path_buf());
+        if let Some(ref roots) = allowed_roots {
+            for root in roots {
+                push_dir(root.clone());
             }
-        }
+        } else {
+            for reg_dir in registered_dirs {
+                push_dir(reg_dir.clone());
+                if let Some(parent) = reg_dir.parent() {
+                    push_dir(parent.to_path_buf());
+                }
+            }
 
-        for d in fallback_dirs {
-            push_dir(d);
-        }
+            for d in fallback_dirs {
+                push_dir(d);
+            }
 
-        if let Ok(cwd) = std::env::current_dir() {
-            push_dir(cwd.clone());
-            if let Some(parent) = cwd.parent() {
-                push_dir(parent.to_path_buf());
+            if let Ok(cwd) = std::env::current_dir() {
+                push_dir(cwd.clone());
+                if let Some(parent) = cwd.parent() {
+                    push_dir(parent.to_path_buf());
+                }
             }
         }
 
@@ -547,16 +666,35 @@ pub fn resolve_image_bytes(
         ))
     })?;
 
-    // Re-verify extension on the resolved path before reading bytes
-    let fallback_mime = mime_from_extension(&path).ok_or_else(|| {
+    let canonical = std::fs::canonicalize(&path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            ImageResolveError::NotFound(format!("Görsel dosyası bulunamadı: {}", path.display()))
+        } else {
+            ImageResolveError::IoError(format!("Görsel çözümlenemedi: {}", e))
+        }
+    })?;
+
+    if let Some(ref roots) = allowed_roots
+        && !is_path_within_roots(&canonical, roots)
+    {
+        return Err(ImageResolveError::InvalidOrForbidden(
+            "Erişim izni olmayan görsel yolu.".to_string(),
+        ));
+    }
+
+    // Re-verify extension on the canonicalized target before reading bytes (blocks symlink bypasses)
+    let fallback_mime = mime_from_extension(&canonical).ok_or_else(|| {
         ImageResolveError::InvalidOrForbidden(
             "Desteklenmeyen görsel dosyası formatı.".to_string(),
         )
     })?;
 
-    let bytes = std::fs::read(&path).map_err(|e| {
+    let bytes = std::fs::read(&canonical).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            ImageResolveError::NotFound(format!("Görsel dosyası bulunamadı: {}", path.display()))
+            ImageResolveError::NotFound(format!(
+                "Görsel dosyası bulunamadı: {}",
+                canonical.display()
+            ))
         } else {
             ImageResolveError::IoError(format!("Görsel okunamadı: {}", e))
         }
@@ -565,7 +703,7 @@ pub fn resolve_image_bytes(
     if bytes.is_empty() {
         return Err(ImageResolveError::IoError(format!(
             "Görsel dosyası boş: {}",
-            path.display()
+            canonical.display()
         )));
     }
 
@@ -616,7 +754,7 @@ pub fn handle_openmd_asset_request(
         Err(msg) => return (403, "text/plain; charset=utf-8", msg.as_bytes().to_vec()),
     };
 
-    match resolve_image_bytes(src, dirs, fallback_dirs) {
+    match resolve_image_bytes_inner(src, dirs, fallback_dirs, true) {
         Ok((bytes, mime)) => (200, mime, bytes),
         Err(ImageResolveError::InvalidOrForbidden(msg)) => {
             (403, "text/plain; charset=utf-8", msg.into_bytes())

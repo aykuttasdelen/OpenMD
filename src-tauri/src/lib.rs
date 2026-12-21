@@ -813,61 +813,141 @@ mod tests {
         use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 
         let dir = tempdir().unwrap();
+        let outside_dir = tempdir().unwrap();
         let base = dir.path().to_str().unwrap().to_string();
+        let allowed_fallbacks = vec![dir.path().to_path_buf()];
         let encoded_base = utf8_percent_encode(&base, NON_ALPHANUMERIC).to_string();
+        let outside_base = outside_dir.path().to_str().unwrap().to_string();
+        let encoded_outside = utf8_percent_encode(&outside_base, NON_ALPHANUMERIC).to_string();
 
         let png_bytes: Vec<u8> = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01".to_vec();
         let ok_path = dir.path().join("ok.png");
         fs::write(&ok_path, &png_bytes).unwrap();
+        let outside_png = outside_dir.path().join("secret.png");
+        fs::write(&outside_png, &png_bytes).unwrap();
 
         // 1. Valid PNG returns (200, "image/png", bytes)
         let (status, mime, body) = image_ops::handle_openmd_asset_request(
             &format!("src=ok.png&dirs={}", encoded_base),
-            vec![],
+            allowed_fallbacks.clone(),
         );
         assert_eq!(status, 200);
         assert_eq!(mime, "image/png");
         assert_eq!(body, png_bytes);
 
+        // 1b. Absolute path inside allowed roots returns 200
+        let abs_allowed_src =
+            utf8_percent_encode(ok_path.to_str().unwrap(), NON_ALPHANUMERIC).to_string();
+        let (abs_ok_status, abs_ok_mime, abs_ok_body) = image_ops::handle_openmd_asset_request(
+            &format!("src={}", abs_allowed_src),
+            allowed_fallbacks.clone(),
+        );
+        assert_eq!(abs_ok_status, 200);
+        assert_eq!(abs_ok_mime, "image/png");
+        assert_eq!(abs_ok_body, png_bytes);
+
         // 2. Percent-encoded traversal returns 403
         let (status, _, _) = image_ops::handle_openmd_asset_request(
             &format!("src=%2e%2e%2fsecret.png&dirs={}", encoded_base),
-            vec![],
+            allowed_fallbacks.clone(),
         );
         assert_eq!(status, 403);
 
         // 2b. Double percent-encoded traversal returns 403
         let (status, _, _) = image_ops::handle_openmd_asset_request(
             &format!("src=%252e%252e%252fsecret.png&dirs={}", encoded_base),
-            vec![],
+            allowed_fallbacks.clone(),
         );
         assert_eq!(status, 403);
 
         // 3. NUL byte returns 403
         let (status, _, _) = image_ops::handle_openmd_asset_request(
             &format!("src=ok.png%00.txt&dirs={}", encoded_base),
-            vec![],
+            allowed_fallbacks.clone(),
         );
         assert_eq!(status, 403);
 
         // 4. Non-image files return 403 (even if present on disk or containing PNG magic bytes)
-        fs::write(dir.path().join("notes.txt"), &png_bytes).unwrap();
+        let notes_path = dir.path().join("notes.txt");
+        fs::write(&notes_path, &png_bytes).unwrap();
         fs::write(dir.path().join(".env"), b"SECRET=123").unwrap();
         let (txt_status, _, _) = image_ops::handle_openmd_asset_request(
             &format!("src=notes.txt&dirs={}", encoded_base),
-            vec![],
+            allowed_fallbacks.clone(),
         );
         assert_eq!(txt_status, 403);
         let (env_status, _, _) = image_ops::handle_openmd_asset_request(
             &format!("src=.env&dirs={}", encoded_base),
-            vec![],
+            allowed_fallbacks.clone(),
         );
         assert_eq!(env_status, 403);
 
-        // 5. Missing image returns 404
+        // 4b. Symlinks to non-image file or outside allowed roots return 403
+        #[cfg(unix)]
+        {
+            let evil_link = dir.path().join("evil.png");
+            std::os::unix::fs::symlink(&notes_path, &evil_link).unwrap();
+            let (symlink_txt_status, _, _) = image_ops::handle_openmd_asset_request(
+                &format!("src=evil.png&dirs={}", encoded_base),
+                allowed_fallbacks.clone(),
+            );
+            assert_eq!(symlink_txt_status, 403);
+
+            assert!(matches!(
+                image_ops::resolve_image_bytes(
+                    "evil.png".to_string(),
+                    Some(base.clone()),
+                    allowed_fallbacks.clone()
+                ),
+                Err(image_ops::ImageResolveError::InvalidOrForbidden(_))
+            ));
+
+            let escape_link = dir.path().join("escape.png");
+            std::os::unix::fs::symlink(&outside_png, &escape_link).unwrap();
+            let (symlink_escape_status, _, _) = image_ops::handle_openmd_asset_request(
+                &format!("src=escape.png&dirs={}", encoded_base),
+                allowed_fallbacks.clone(),
+            );
+            assert_eq!(symlink_escape_status, 403);
+        }
+
+        // 4c. Absolute path outside allowed roots returns 403 (existing and missing)
+        let outside_abs_src =
+            utf8_percent_encode(outside_png.to_str().unwrap(), NON_ALPHANUMERIC).to_string();
+        let (abs_out_status, _, _) = image_ops::handle_openmd_asset_request(
+            &format!("src={}", outside_abs_src),
+            allowed_fallbacks.clone(),
+        );
+        assert_eq!(abs_out_status, 403);
+
+        let outside_missing_src = utf8_percent_encode(
+            outside_dir.path().join("missing.png").to_str().unwrap(),
+            NON_ALPHANUMERIC,
+        )
+        .to_string();
+        let (abs_missing_out_status, _, _) = image_ops::handle_openmd_asset_request(
+            &format!("src={}", outside_missing_src),
+            allowed_fallbacks.clone(),
+        );
+        assert_eq!(abs_missing_out_status, 403);
+
+        // 4d. Untrusted dirs param pointing outside allowed roots returns 403
+        let (untrusted_dir_status, _, _) = image_ops::handle_openmd_asset_request(
+            &format!("src=secret.png&dirs={}", encoded_outside),
+            allowed_fallbacks.clone(),
+        );
+        assert_eq!(untrusted_dir_status, 403);
+
+        let (untrusted_dir_with_ok_status, _, _) = image_ops::handle_openmd_asset_request(
+            &format!("src=ok.png&dirs={}", encoded_outside),
+            allowed_fallbacks.clone(),
+        );
+        assert_eq!(untrusted_dir_with_ok_status, 403);
+
+        // 5. Missing image inside allowed roots returns 404
         let (missing_status, _, _) = image_ops::handle_openmd_asset_request(
             &format!("src=missing.png&dirs={}", encoded_base),
-            vec![],
+            allowed_fallbacks.clone(),
         );
         assert_eq!(missing_status, 404);
 
@@ -879,7 +959,7 @@ mod tests {
             .to_string();
         let (tr_status, tr_mime, tr_body) = image_ops::handle_openmd_asset_request(
             &format!("src={}&dirs={}", tr_src, encoded_base),
-            vec![],
+            allowed_fallbacks.clone(),
         );
         assert_eq!(tr_status, 200);
         assert_eq!(tr_mime, "image/png");
@@ -891,7 +971,7 @@ mod tests {
         let plus_src = utf8_percent_encode("a+b c.png", NON_ALPHANUMERIC).to_string();
         let (plus_status, plus_mime, plus_body) = image_ops::handle_openmd_asset_request(
             &format!("src={}&dirs={}", plus_src, encoded_base),
-            vec![],
+            allowed_fallbacks.clone(),
         );
         assert_eq!(plus_status, 200);
         assert_eq!(plus_mime, "image/png");
@@ -899,9 +979,10 @@ mod tests {
 
         // 8. Malformed query / missing src returns 403
         let (malformed_status, _, _) =
-            image_ops::handle_openmd_asset_request("badquery", vec![]);
+            image_ops::handle_openmd_asset_request("badquery", allowed_fallbacks.clone());
         assert_eq!(malformed_status, 403);
-        let (empty_status, _, _) = image_ops::handle_openmd_asset_request("", vec![]);
+        let (empty_status, _, _) =
+            image_ops::handle_openmd_asset_request("", allowed_fallbacks.clone());
         assert_eq!(empty_status, 403);
 
         // 9. Direct resolve_image_bytes error variants
@@ -909,7 +990,7 @@ mod tests {
             image_ops::resolve_image_bytes(
                 "notes.txt".to_string(),
                 Some(base.clone()),
-                vec![]
+                allowed_fallbacks.clone()
             ),
             Err(image_ops::ImageResolveError::InvalidOrForbidden(_))
         ));
@@ -917,7 +998,7 @@ mod tests {
             image_ops::resolve_image_bytes(
                 "missing.png".to_string(),
                 Some(base),
-                vec![]
+                allowed_fallbacks
             ),
             Err(image_ops::ImageResolveError::NotFound(_))
         ));
