@@ -8,6 +8,7 @@ import type { OutlineItem, Tab, WorkspaceFileEntry } from '../types/electron';
 export interface CommandItem {
   id: string;
   title: string;
+  subtitle?: string;
   shortcut?: string;
   icon: React.ReactNode;
   action: () => void;
@@ -118,6 +119,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         key: `cmd:${cmd.id}`,
         section: 'commands',
         title: cmd.title,
+        subtitle: cmd.subtitle,
         shortcut: cmd.shortcut,
         icon: cmd.icon,
         run: cmd.action,
@@ -180,6 +182,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             key: `cmd:${cmd.id}`,
             section: 'commands',
             title: cmd.title,
+            subtitle: cmd.subtitle,
             shortcut: cmd.shortcut,
             icon: cmd.icon,
             run: cmd.action,

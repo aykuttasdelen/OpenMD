@@ -35,6 +35,15 @@ import {
   mapPreviewScrollTopToLine,
   createScrollSyncGuard
 } from '../src/utils/scrollSync.ts';
+import {
+  computeSmartEnter,
+  computeListIndent
+} from '../src/utils/editorCommands.ts';
+import {
+  findMarkdownTableRange,
+  parseGfmTable,
+  formatGfmTable
+} from '../src/utils/tableFormatter.ts';
 
 console.log('--- Testing Markdown Utilities ---');
 
@@ -2236,6 +2245,287 @@ export const example = true
   );
 
   console.log('✓ Phase 2 Task 2 source-contract tests passed');
+}
+
+// Test 39: Phase 2 Task 3 - Smart List/Task Continuation & Indent (editorCommands.ts)
+{
+  // Bullet lists
+  assert.deepStrictEqual(computeSmartEnter('- item', 6), {
+    insertText: '\n- ',
+    cursorOffset: 3
+  });
+  assert.deepStrictEqual(computeSmartEnter('* item', 6), {
+    insertText: '\n* ',
+    cursorOffset: 3
+  });
+  assert.deepStrictEqual(computeSmartEnter('  + nested', 10), {
+    insertText: '\n  + ',
+    cursorOffset: 5
+  });
+
+  // Ordered lists
+  assert.deepStrictEqual(computeSmartEnter('3. third', 8), {
+    insertText: '\n4. ',
+    cursorOffset: 4
+  });
+  assert.deepStrictEqual(computeSmartEnter('9. ninth', 8), {
+    insertText: '\n10. ',
+    cursorOffset: 5
+  });
+  assert.deepStrictEqual(computeSmartEnter('  2) paren', 10), {
+    insertText: '\n  3) ',
+    cursorOffset: 6
+  });
+
+  // Task lists (checked resets to unchecked)
+  assert.deepStrictEqual(computeSmartEnter('- [ ] todo', 10), {
+    insertText: '\n- [ ] ',
+    cursorOffset: 7
+  });
+  assert.deepStrictEqual(computeSmartEnter('- [x] done', 10), {
+    insertText: '\n- [ ] ',
+    cursorOffset: 7
+  });
+  assert.deepStrictEqual(computeSmartEnter('  * [X] done', 12), {
+    insertText: '\n  * [ ] ',
+    cursorOffset: 9
+  });
+
+  // Blockquote lists
+  assert.deepStrictEqual(computeSmartEnter('> - quote item', 14), {
+    insertText: '\n> - ',
+    cursorOffset: 5
+  });
+  assert.deepStrictEqual(computeSmartEnter('> > 1. deep', 11), {
+    insertText: '\n> > 2. ',
+    cursorOffset: 8
+  });
+  assert.deepStrictEqual(computeSmartEnter('> - [x] quoted task', 19), {
+    insertText: '\n> - [ ] ',
+    cursorOffset: 9
+  });
+
+  // Mid-line Enter splits item cleanly
+  assert.deepStrictEqual(computeSmartEnter('- hello world', 7), {
+    insertText: '\n- ',
+    cursorOffset: 3
+  });
+
+  // Empty item exits list cleanly
+  assert.deepStrictEqual(computeSmartEnter('- ', 2), {
+    insertText: '',
+    replaceFromCol: 0,
+    replaceToCol: 2,
+    cursorOffset: 0
+  });
+  assert.deepStrictEqual(computeSmartEnter('  - [ ] ', 8), {
+    insertText: '',
+    replaceFromCol: 0,
+    replaceToCol: 8,
+    cursorOffset: 0
+  });
+  assert.deepStrictEqual(computeSmartEnter('3. ', 3), {
+    insertText: '',
+    replaceFromCol: 0,
+    replaceToCol: 3,
+    cursorOffset: 0
+  });
+  assert.deepStrictEqual(computeSmartEnter('> - ', 4), {
+    insertText: '',
+    replaceFromCol: 2,
+    replaceToCol: 4,
+    cursorOffset: 0
+  });
+
+  // Cursor inside/before prefix or non-list lines returns null
+  assert.strictEqual(computeSmartEnter('- item', 0), null);
+  assert.strictEqual(computeSmartEnter('- item', 1), null);
+  assert.strictEqual(computeSmartEnter('- [ ] task', 4), null);
+  assert.strictEqual(computeSmartEnter('plain paragraph', 15), null);
+  assert.strictEqual(computeSmartEnter('---', 3), null);
+  assert.strictEqual(computeSmartEnter('> plain quote', 13), null);
+
+  // computeListIndent
+  assert.deepStrictEqual(computeListIndent('- item', 'indent'), {
+    fromCol: 0,
+    toCol: 0,
+    insertText: '  '
+  });
+  assert.deepStrictEqual(computeListIndent('> - [ ] task', 'indent'), {
+    fromCol: 2,
+    toCol: 2,
+    insertText: '  '
+  });
+  assert.deepStrictEqual(computeListIndent('  1. item', 'indent', 4), {
+    fromCol: 0,
+    toCol: 0,
+    insertText: '    '
+  });
+  assert.deepStrictEqual(computeListIndent('    - item', 'outdent'), {
+    fromCol: 0,
+    toCol: 2,
+    insertText: ''
+  });
+  assert.deepStrictEqual(computeListIndent(' - item', 'outdent'), {
+    fromCol: 0,
+    toCol: 1,
+    insertText: ''
+  });
+  assert.deepStrictEqual(computeListIndent('- item', 'outdent'), {
+    fromCol: 0,
+    toCol: 0,
+    insertText: ''
+  });
+  assert.deepStrictEqual(computeListIndent('>   - [x] task', 'outdent'), {
+    fromCol: 2,
+    toCol: 4,
+    insertText: ''
+  });
+  assert.strictEqual(computeListIndent('normal text', 'indent'), null);
+  assert.strictEqual(computeListIndent('# Heading', 'outdent'), null);
+  assert.strictEqual(computeListIndent('> plain quote', 'indent'), null);
+
+  console.log('✓ editorCommands tests passed');
+}
+
+// Test 40: Phase 2 Task 3 - GFM Table Formatter (tableFormatter.ts)
+{
+  // Alignments, escaped pipe, double backslash before pipe, inline code pipe, ragged rows
+  const rawTable = [
+    '| Name | Code | Escaped | AlignR |',
+    '|:---|:---:|---:|---|',
+    '| Ada | `a|b` | x\\|y | 1 |',
+    '| Bob\\\\| 2 |',
+    '| C | ``c|d`` | z | 300 | extra |'
+  ];
+  const parsed = parseGfmTable(rawTable);
+  assert(parsed !== null, 'Valid GFM table must parse');
+  assert.deepStrictEqual(parsed.alignments, ['left', 'center', 'right', 'none', 'none']);
+  assert.strictEqual(parsed.rows[0].length, 4);
+  assert.strictEqual(parsed.rows[1][0], 'Ada');
+  assert.strictEqual(parsed.rows[1][1], '`a|b`');
+  assert.strictEqual(parsed.rows[1][2], 'x\\|y');
+  assert.strictEqual(parsed.rows[2][0], 'Bob\\\\');
+  assert.strictEqual(parsed.rows[2][1], '2');
+
+  const formatted = formatGfmTable(rawTable);
+  assert(formatted !== null, 'Valid GFM table must format');
+  assert.strictEqual(formatted.length, 5);
+  assert(/\| :-{3,} \|/.test(formatted[1]), 'Left alignment preserved');
+  assert(/\| :-{3,}: \|/.test(formatted[1]), 'Center alignment preserved');
+  assert(/\| -{3,}: \|/.test(formatted[1]), 'Right alignment preserved');
+  assert(formatted[2].includes('`a|b`') && formatted[2].includes('x\\|y'), 'Inline code and escaped pipes preserved');
+  assert(formatted[3].includes('Bob\\\\'), 'Double backslash before pipe preserved');
+  assert(formatted[4].includes('``c|d``'), 'Double-backtick inline code pipe preserved');
+  // Every formatted line must have identical visual width
+  for (let r = 1; r < formatted.length; r++) {
+    assert.strictEqual(
+      Array.from(formatted[r]).length,
+      Array.from(formatted[0]).length,
+      `Row ${r} visual length must match header`
+    );
+  }
+  const simpleFormatted = formatGfmTable([
+    '| ColA | ColB |',
+    '|:---|---:|',
+    '| x | 1234 |'
+  ]);
+  assert(simpleFormatted !== null);
+  const simplePipes = simpleFormatted.map((line) =>
+    [...line].reduce((acc, ch, i) => (ch === '|' ? [...acc, i] : acc), [])
+  );
+  for (let r = 1; r < simplePipes.length; r++) {
+    assert.deepStrictEqual(simplePipes[r], simplePipes[0], `Simple row ${r} pipe positions must match header`);
+  }
+
+  // Indented table + Turkish & emoji UTF-16 display width
+  const unicodeTable = [
+    '  | Şehir | Durum |',
+    '  | --- | :---: |',
+    '  | İstanbul | 🎉 |',
+    '  | Ağrı | OK |'
+  ];
+  const formattedUnicode = formatGfmTable(unicodeTable);
+  assert(formattedUnicode !== null);
+  assert(formattedUnicode.every((l) => l.startsWith('  | ')), 'Leading indentation must be preserved');
+  assert.strictEqual(Array.from('İstanbul').length, 8);
+  assert.strictEqual(Array.from('🎉').length, 1);
+  assert.strictEqual(
+    Array.from(formattedUnicode[0]).length,
+    Array.from(formattedUnicode[2]).length,
+    'Emoji row code-point width must match header code-point width'
+  );
+
+  // Invalid non-tables return null
+  assert.strictEqual(parseGfmTable(['| only one row |']), null);
+  assert.strictEqual(parseGfmTable(['| a | b |', '| c | d |']), null);
+  assert.strictEqual(formatGfmTable(['Not a table', 'Just text']), null);
+
+  // findMarkdownTableRange
+  const docLines = [
+    'Intro | pipe in prose',
+    '| Col 1 | Col 2 |',
+    '| --- | ---: |',
+    '| a | b |',
+    '',
+    'After table'
+  ];
+  assert.deepStrictEqual(findMarkdownTableRange(docLines, 2), { start: 1, end: 3 });
+  assert.deepStrictEqual(findMarkdownTableRange(docLines, 3), { start: 1, end: 3 });
+  assert.strictEqual(findMarkdownTableRange(docLines, 0), null);
+  assert.strictEqual(findMarkdownTableRange(docLines, 5), null);
+
+  console.log('✓ tableFormatter tests passed');
+}
+
+// Test 41: Phase 2 Task 3 - Editor CM6 Ergonomics, FormattingBar, CommandPalette & i18n Contracts
+{
+  const requiredTableKeys = [
+    'format.formatTable',
+    'command.formatTable',
+    'command.formatTableDesc'
+  ];
+  for (const key of requiredTableKeys) {
+    assert(translations.tr[key]?.length > 0, `Turkish key "${key}" must exist`);
+    assert(translations.en[key]?.length > 0, `English key "${key}" must exist`);
+  }
+
+  for (const token of [
+    'closeBrackets',
+    'closeBracketsKeymap',
+    'bracketMatching',
+    'foldGutter',
+    'foldKeymap',
+    'computeSmartEnter',
+    'computeListIndent',
+    'formatTableAtCursor',
+    'Mod-Alt-t'
+  ]) {
+    assert(editorSource.includes(token), `Editor.tsx must include ${token}`);
+  }
+
+  const formattingBarSource = await fs.readFile(path.resolve('src/components/FormattingBar.tsx'), 'utf-8');
+  assert(
+    formattingBarSource.includes('onFormatTable') && formattingBarSource.includes("t('format.formatTable')"),
+    'FormattingBar.tsx must wire onFormatTable and format.formatTable'
+  );
+
+  const commandPaletteSource = await fs.readFile(path.resolve('src/components/CommandPalette.tsx'), 'utf-8');
+  assert(
+    /subtitle\?:\s*string/.test(commandPaletteSource),
+    'CommandPalette.tsx CommandItem must support optional subtitle'
+  );
+
+  assert(appSource.includes('formatTableAtCursor'), 'App.tsx must wire formatTableAtCursor');
+  assert(
+    appSource.split(/\r?\n/).length < 700,
+    `App.tsx must remain strictly < 700 lines, found ${appSource.split(/\r?\n/).length}`
+  );
+
+  const indexCssSource = await fs.readFile(path.resolve('src/index.css'), 'utf-8');
+  assert(indexCssSource.includes('.cm-foldGutter'), 'src/index.css must include .cm-foldGutter styling');
+
+  console.log('✓ Phase 2 Task 3 source-contract tests passed');
 }
 
 console.log('\nAll automated tests passed successfully! 🎉');

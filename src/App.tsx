@@ -31,7 +31,7 @@ import { collectPreviewScrollAnchors, createScrollSyncGuard, mapLineToPreviewScr
 import {
   FilePlus, FolderOpen, Save, Sidebar as SidebarIcon, Columns2, FileEdit, Eye, Share2,
   Sun, Moon, Search, ZoomIn, ZoomOut, RotateCcw, CheckCircle2, Copy,
-  Settings as SettingsIcon, FolderCheck, X, XCircle, ScanText, History,
+  Settings as SettingsIcon, FolderCheck, X, XCircle, ScanText, History, TableProperties,
 } from 'lucide-react';
 
 const UI_STORAGE_KEYS = {
@@ -412,6 +412,7 @@ export const App: React.FC = () => {
     { id: 'cmd-split-view', title: t('command.splitView'), shortcut: 'Cmd+2', icon: <Columns2 size={16} />, action: () => setViewMode('split') },
     { id: 'cmd-preview-view', title: t('command.previewOnly'), shortcut: 'Cmd+3', icon: <Eye size={16} />, action: () => setViewMode('preview') },
     { id: 'cmd-find', title: t('command.find'), shortcut: 'Cmd+F', icon: <Search size={16} />, action: () => editorRef.current?.openFind() },
+    { id: 'cmd-format-table', title: t('command.formatTable'), subtitle: t('command.formatTableDesc'), shortcut: 'Cmd+Alt+T', icon: <TableProperties size={16} />, action: () => editorRef.current?.formatTableAtCursor() },
     { id: 'cmd-search-workspace', title: t('command.searchWorkspace'), shortcut: 'Cmd+Shift+F', icon: <Search size={16} />, action: () => setWorkspaceSearchOpen(true) },
     { id: 'cmd-zoom-in', title: t('command.zoomIn'), shortcut: 'Cmd++', icon: <ZoomIn size={16} />, action: handleZoomIn },
     { id: 'cmd-zoom-out', title: t('command.zoomOut'), shortcut: 'Cmd+-', icon: <ZoomOut size={16} />, action: handleZoomOut },
@@ -528,7 +529,7 @@ export const App: React.FC = () => {
             </div>
           )}
 
-          {viewMode !== 'preview' && <FormattingBar onInsert={handleInsertFormat} />}
+          {viewMode !== 'preview' && <FormattingBar onInsert={handleInsertFormat} onFormatTable={() => editorRef.current?.formatTableAtCursor()} />}
 
           <div ref={splitPaneRef} className="editor-preview-split" style={{ userSelect: dragTarget ? 'none' : 'auto' }}>
             {(viewMode === 'editor' || viewMode === 'split') && (

@@ -11,10 +11,13 @@ import {
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
-import { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
+import { syntaxHighlighting, defaultHighlightStyle, bracketMatching, foldGutter, foldKeymap } from '@codemirror/language';
+import { closeBrackets, closeBracketsKeymap, completionStatus } from '@codemirror/autocomplete';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { openSearchPanel, searchKeymap } from '@codemirror/search';
 import { useTranslation } from '../i18n/LanguageContext';
+import { computeSmartEnter, computeListIndent } from '../utils/editorCommands';
+import { findMarkdownTableRange, formatGfmTable } from '../utils/tableFormatter';
 
 export interface EditorHandle {
   insertText: (prefix: string, suffix?: string, defaultText?: string) => void;
@@ -24,6 +27,7 @@ export interface EditorHandle {
   openFind: () => void;
   focus: () => void;
   dropTabState: (docId: string) => void;
+  formatTableAtCursor: () => boolean;
 }
 
 interface EditorProps {
@@ -50,6 +54,95 @@ function computeTopVisibleLine(view: EditorView): number {
   if (block.height <= 0) return startLine.number;
   const fraction = Math.max(0, Math.min(1, (scrollTop - block.top) / block.height));
   return startLine.number + fraction * lineSpan;
+}
+
+function runSmartEnter(view: EditorView): boolean {
+  const sel = view.state.selection;
+  if (sel.ranges.length !== 1 || !sel.main.empty) return false;
+  if (completionStatus(view.state) !== null) return false;
+
+  const pos = sel.main.head;
+  const line = view.state.doc.lineAt(pos);
+  const res = computeSmartEnter(line.text, pos - line.from);
+  if (!res) return false;
+
+  const from = res.replaceFromCol !== undefined ? line.from + res.replaceFromCol : pos;
+  const to = res.replaceToCol !== undefined ? line.from + res.replaceToCol : pos;
+  view.dispatch({
+    changes: { from, to, insert: res.insertText },
+    selection: { anchor: from + res.cursorOffset },
+    scrollIntoView: true,
+  });
+  return true;
+}
+
+function runSmartListIndent(view: EditorView, direction: 'indent' | 'outdent'): boolean {
+  const sel = view.state.selection;
+  if (sel.ranges.length !== 1 || !sel.main.empty) return false;
+  if (completionStatus(view.state) !== null) return false;
+
+  const pos = sel.main.head;
+  const line = view.state.doc.lineAt(pos);
+  const res = computeListIndent(line.text, direction);
+  if (!res) return false;
+
+  if (res.fromCol === res.toCol && res.insertText.length === 0) {
+    return true;
+  }
+
+  const oldCol = pos - line.from;
+  const delta = res.insertText.length - (res.toCol - res.fromCol);
+  const newCol = oldCol >= res.toCol ? Math.max(res.fromCol, oldCol + delta) : oldCol;
+
+  view.dispatch({
+    changes: {
+      from: line.from + res.fromCol,
+      to: line.from + res.toCol,
+      insert: res.insertText,
+    },
+    selection: { anchor: line.from + newCol },
+  });
+  return true;
+}
+
+function formatTableAtCursorInView(view: EditorView | null): boolean {
+  if (!view) return false;
+  const doc = view.state.doc;
+  const pos = view.state.selection.main.head;
+  const cursorLine = doc.lineAt(pos);
+  const cursorLineIndex = cursorLine.number - 1;
+
+  const lines: string[] = [];
+  for (let i = 1; i <= doc.lines; i++) {
+    lines.push(doc.line(i).text);
+  }
+
+  const range = findMarkdownTableRange(lines, cursorLineIndex);
+  if (!range) return false;
+
+  const formatted = formatGfmTable(lines.slice(range.start, range.end + 1));
+  if (!formatted) return false;
+
+  const fromLine = doc.line(range.start + 1);
+  const toLine = doc.line(range.end + 1);
+  const insert = formatted.join('\n');
+
+  if (insert !== doc.sliceString(fromLine.from, toLine.to)) {
+    const relLine = cursorLineIndex - range.start;
+    let lineStartOffset = fromLine.from;
+    for (let i = 0; i < relLine; i++) {
+      lineStartOffset += formatted[i].length + 1;
+    }
+    const newCol = Math.min(pos - cursorLine.from, formatted[relLine].length);
+
+    view.dispatch({
+      changes: { from: fromLine.from, to: toLine.to, insert },
+      selection: { anchor: lineStartOffset + newCol },
+      scrollIntoView: true,
+    });
+  }
+  view.focus();
+  return true;
 }
 
 export const Editor = forwardRef<EditorHandle, EditorProps>(({
@@ -201,7 +294,9 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
       if (currentDocIdRef.current === docId) {
         currentDocIdRef.current = '';
       }
-    }
+    },
+
+    formatTableAtCursor: () => formatTableAtCursorInView(viewRef.current)
   }));
 
   const baseTheme = EditorView.theme({
@@ -380,12 +475,21 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
     return [
       lineNumbers(),
       highlightActiveLineGutter(),
+      foldGutter(),
       highlightActiveLine(),
       drawSelection(),
       history(),
+      bracketMatching(),
+      closeBrackets(),
       markdown({ codeLanguages: languages }),
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       keymap.of([
+        ...closeBracketsKeymap,
+        { key: 'Enter', run: runSmartEnter },
+        { key: 'Tab', run: (view) => runSmartListIndent(view, 'indent') },
+        { key: 'Shift-Tab', run: (view) => runSmartListIndent(view, 'outdent') },
+        { key: 'Mod-Alt-t', run: (view) => formatTableAtCursorInView(view) },
+        ...foldKeymap,
         ...defaultKeymap,
         ...historyKeymap,
         ...searchKeymap,

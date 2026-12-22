@@ -115,6 +115,7 @@ export const translations: Record<Language, Translations> = {
     'format.numberedList': 'Numaralı Liste',
     'format.taskList': 'Görev Listesi',
     'format.table': 'Tablo Ekle',
+    'format.formatTable': 'Tabloyu Hizala (Cmd+Alt+T)',
     'format.math': 'Matematik Formülü (KaTeX)',
     'format.callout': 'GitHub Bilgi Kutusu',
 
@@ -166,6 +167,8 @@ export const translations: Record<Language, Translations> = {
     'command.zoomOut': 'Yazı Boyutunu Küçült',
     'command.zoomReset': 'Yazı Boyutunu Sıfırla (14px)',
     'command.themeToggle': 'Temayı Değiştir ({target})',
+    'command.formatTable': 'Tabloyu Hizala / Biçimlendir',
+    'command.formatTableDesc': 'İmleçteki GFM Markdown tablosunu hizala',
     'command.noResults': 'Sonuç bulunamadı',
 
     // ExportModal
@@ -464,6 +467,7 @@ export const translations: Record<Language, Translations> = {
     'format.numberedList': 'Numbered List',
     'format.taskList': 'Task List',
     'format.table': 'Insert Table',
+    'format.formatTable': 'Format Table (Cmd+Alt+T)',
     'format.math': 'Math Formula (KaTeX)',
     'format.callout': 'GitHub Callout Box',
 
@@ -515,6 +519,8 @@ export const translations: Record<Language, Translations> = {
     'command.zoomOut': 'Zoom Out Font Size',
     'command.zoomReset': 'Reset Font Size (14px)',
     'command.themeToggle': 'Toggle Theme ({target})',
+    'command.formatTable': 'Format Markdown Table',
+    'command.formatTableDesc': 'Align the GFM Markdown table at cursor',
     'command.noResults': 'No results found',
 
     // ExportModal

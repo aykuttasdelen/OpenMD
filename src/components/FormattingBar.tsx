@@ -13,7 +13,8 @@ import {
   List, 
   ListOrdered, 
   CheckSquare, 
-  Table, 
+  Table,
+  TableProperties,
   Sigma,
   Info
 } from 'lucide-react';
@@ -21,9 +22,10 @@ import { useTranslation } from '../i18n/LanguageContext';
 
 interface FormattingBarProps {
   onInsert: (prefix: string, suffix?: string, defaultText?: string) => void;
+  onFormatTable?: () => void;
 }
 
-export const FormattingBar: React.FC<FormattingBarProps> = React.memo(({ onInsert }) => {
+export const FormattingBar: React.FC<FormattingBarProps> = React.memo(({ onInsert, onFormatTable }) => {
   const { t } = useTranslation();
 
   return (
@@ -135,6 +137,15 @@ export const FormattingBar: React.FC<FormattingBarProps> = React.memo(({ onInser
       >
         <Table size={15} />
       </button>
+      {onFormatTable && (
+        <button
+          className="format-btn"
+          onClick={onFormatTable}
+          title={t('format.formatTable')}
+        >
+          <TableProperties size={15} />
+        </button>
+      )}
 
       <div className="format-divider" />
 
