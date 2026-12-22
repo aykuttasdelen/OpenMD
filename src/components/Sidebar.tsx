@@ -114,6 +114,37 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     setLoadingFolders({});
   }, [rootPath]);
 
+  useEffect(() => {
+    const unloadedPaths = new Set<string>();
+    const collectUnloaded = (items: FileItem[]) => {
+      for (const item of items) {
+        if (item.isDirectory) {
+          if (item.hasUnloadedChildren) {
+            unloadedPaths.add(item.path);
+          }
+          if (item.children && item.children.length > 0) {
+            collectUnloaded(item.children);
+          }
+        }
+      }
+    };
+    collectUnloaded(fileTree);
+    if (unloadedPaths.size === 0) return;
+
+    setExpandedFolders(prev => {
+      let changed = false;
+      const next: Record<string, boolean> = {};
+      for (const [key, val] of Object.entries(prev)) {
+        if (unloadedPaths.has(key)) {
+          changed = true;
+        } else {
+          next[key] = val;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [fileTree]);
+
   const toggleFolder = async (item: FileItem) => {
     if (loadingFolders[item.path]) {
       return;
@@ -137,9 +168,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     }
 
     setExpandedFolders(prev => {
-      const currentlyExpanded = item.hasUnloadedChildren
-        ? prev[item.path] === true
-        : prev[item.path] !== false;
+      const currentlyExpanded = prev[item.path] !== false;
       return {
         ...prev,
         [item.path]: !currentlyExpanded

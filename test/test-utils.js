@@ -22,7 +22,8 @@ import {
   mergeHydratedTabs,
   slugifyHeading,
   createSlugger,
-  parseRelativeMarkdownLink
+  parseRelativeMarkdownLink,
+  isPathInsideDir
 } from '../src/utils/markdownUtils.ts';
 import { renderMarkdownForExport } from '../src/utils/exportRenderer.ts';
 import { parseFrontmatter } from '../src/utils/frontmatterUtils.ts';
@@ -1765,6 +1766,15 @@ export const example = true
   assert(exportedFmHtml.includes('Release Notes'), 'Exported HTML frontmatter card must render field value');
   assert(!exportedFmHtml.includes('<p>title: Release Notes'), 'Exported body must exclude raw YAML title line');
 
+  // 7b. renderMarkdownForExport: empty frontmatter array matches Preview.tsx (<span class="frontmatter-empty">[]</span>)
+  const exportedEmptyArrayFm = await renderMarkdownForExport(
+    `---\ntags: []\n---\n\n# Empty Tags\n`
+  );
+  assert(
+    exportedEmptyArrayFm.includes('<span class="frontmatter-empty">[]</span>'),
+    'Exported HTML frontmatter card must render empty array with .frontmatter-empty'
+  );
+
   // 8. renderMarkdownForExport: isMdx renders .mdx-summary-card
   const exportedMdxHtml = await renderMarkdownForExport(mdxDoc, { isMdx: true });
   assert(exportedMdxHtml.includes('mdx-summary-card'), 'Exported MDX HTML must include .mdx-summary-card');
@@ -1819,6 +1829,25 @@ export const example = true
   assert(deleteFileMatch && /editorRef\.current\?\.dropTabState\(/.test(deleteFileMatch[1]), 'handleDeleteFileFromTree in useWorkspace.ts must call editorRef.current?.dropTabState(...)');
 
   console.log('✓ Task 8 App.tsx modularization and dropTabState cleanup paths test passed');
+}
+
+// Test 35: isPathInsideDir helper (exact, nested, prefix trap, trailing slash, root, Windows backslashes)
+{
+  assert.strictEqual(isPathInsideDir('/ws/docs', '/ws/docs'), true, 'Exact match should be inside');
+  assert.strictEqual(isPathInsideDir('/ws/docs/note.md', '/ws/docs'), true, 'Nested child should be inside');
+  assert.strictEqual(isPathInsideDir('/ws/docs/a/b/c.md', '/ws/docs'), true, 'Deeply nested child should be inside');
+  assert.strictEqual(isPathInsideDir('/ws/docs2', '/ws/docs'), false, 'Prefix trap /ws/docs2 must not match /ws/docs');
+  assert.strictEqual(isPathInsideDir('/ws/docs2/note.md', '/ws/docs'), false, 'Prefix trap /ws/docs2/note.md must not match /ws/docs');
+  assert.strictEqual(isPathInsideDir('/ws/docs/note.md', '/ws/docs/'), true, 'Trailing slash on basePath must work');
+  assert.strictEqual(isPathInsideDir('/ws/docs/', '/ws/docs'), true, 'Trailing slash on candidatePath must work');
+  assert.strictEqual(isPathInsideDir('/any/file.md', '/'), true, 'Root / must contain absolute paths');
+  assert.strictEqual(isPathInsideDir('/', '/'), true, 'Root / must match itself');
+  assert.strictEqual(isPathInsideDir('C:\\ws\\docs\\note.md', 'C:\\ws\\docs\\'), true, 'Windows backslashes must work');
+  assert.strictEqual(isPathInsideDir('C:\\ws\\docs2\\note.md', 'C:\\ws\\docs'), false, 'Windows backslash prefix trap must fail');
+  assert.strictEqual(isPathInsideDir('', '/ws/docs'), false, 'Empty candidate must return false');
+  assert.strictEqual(isPathInsideDir('/ws/docs/a.md', ''), false, 'Empty base must return false');
+
+  console.log('✓ isPathInsideDir helper test passed');
 }
 
 console.log('\nAll automated tests passed successfully! 🎉');

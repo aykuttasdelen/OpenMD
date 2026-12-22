@@ -159,6 +159,26 @@ export function getDirname(filePath: string): string {
   return lastSlash >= 0 ? filePath.substring(0, lastSlash) : '';
 }
 
+/**
+ * Returns true if `candidatePath` equals `basePath` or is nested inside `basePath`.
+ * Normalizes separators and trailing slashes safely across POSIX and Windows paths.
+ */
+export function isPathInsideDir(candidatePath: string, basePath: string): boolean {
+  if (!candidatePath || !basePath) return false;
+  const normalize = (p: string): string => {
+    const slashed = p.replace(/\\/g, '/');
+    const trimmed = slashed.replace(/\/+$/, '');
+    return trimmed || (slashed.startsWith('/') ? '/' : '');
+  };
+  const normCandidate = normalize(candidatePath);
+  const normBase = normalize(basePath);
+  if (!normCandidate || !normBase) return false;
+  return (
+    normCandidate === normBase ||
+    normCandidate.startsWith(normBase === '/' ? '/' : `${normBase}/`)
+  );
+}
+
 export function getImageExtension(mimeType?: string): string {
   if (!mimeType) return 'png';
   const lower = mimeType.toLowerCase();

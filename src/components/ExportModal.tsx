@@ -60,7 +60,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       };
     }
 
-    const isMdx = (activeFilePath || documentTitle).toLowerCase().endsWith('.mdx');
+    const isMdx = activeFilePath?.toLowerCase().endsWith('.mdx') ?? false;
 
     return renderMarkdownForExport(markdownContent, {
       baseDir: baseDir || defaultDir || undefined,

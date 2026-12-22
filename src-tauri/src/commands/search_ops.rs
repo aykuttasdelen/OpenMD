@@ -1,7 +1,8 @@
 use ignore::{WalkBuilder, WalkState};
 use regex::{Regex, RegexBuilder};
 use serde::Serialize;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,6 +16,8 @@ pub const DEFAULT_MAX_WORKSPACE_FILES: usize = 5000;
 const SKIP_DIRS: &[&str] = &["node_modules", "dist", "dist-electron", "target"];
 const ALLOWED_DOT_ENTRIES: &[&str] = &[".cursor", ".agents"];
 const MAX_LINE_SNIPPET_BYTES: usize = 500;
+const HEADING_READ_MAX_BYTES: u64 = 32 * 1024;
+const HEADING_READ_MAX_LINES: usize = 300;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -90,6 +93,27 @@ fn build_workspace_walker(root: &Path) -> WalkBuilder {
             true
         });
     builder
+}
+
+fn read_leading_chunk(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let mut reader = BufReader::new(file.take(HEADING_READ_MAX_BYTES));
+    let mut collected = Vec::new();
+    let mut line_buf = Vec::new();
+
+    for _ in 0..HEADING_READ_MAX_LINES {
+        line_buf.clear();
+        let bytes_read = reader.read_until(b'\n', &mut line_buf).ok()?;
+        if bytes_read == 0 {
+            break;
+        }
+        if line_buf.contains(&0u8) {
+            return None;
+        }
+        collected.extend_from_slice(&line_buf);
+    }
+
+    Some(String::from_utf8_lossy(&collected).into_owned())
 }
 
 fn read_text_markdown_file(path: &Path) -> Option<String> {
@@ -377,15 +401,7 @@ fn run_workspace_list(root_dir: String, max_files: usize) -> Result<WorkspaceFil
             break;
         }
 
-        let first_heading = fs::metadata(path)
-            .ok()
-            .filter(|m| m.len() <= MAX_SEARCH_FILE_BYTES)
-            .and_then(|_| fs::read(path).ok())
-            .filter(|bytes| !bytes.contains(&0u8))
-            .and_then(|bytes| {
-                let text = String::from_utf8_lossy(&bytes);
-                extract_first_heading(&text)
-            });
+        let first_heading = read_leading_chunk(path).and_then(|text| extract_first_heading(&text));
 
         let relative_path = path
             .strip_prefix(&root)
@@ -568,5 +584,32 @@ mod tests {
         )
         .await;
         assert!(invalid.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_list_workspace_files_large_and_binary() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+
+        let large_path = root.join("large.md");
+        let mut large_content = String::from("# Large Heading\n\n");
+        large_content.push_str(&"x".repeat(40 * 1024));
+        fs::write(&large_path, large_content).unwrap();
+
+        let binary_path = root.join("binary.md");
+        fs::write(&binary_path, b"# Hidden Heading\0binary-payload").unwrap();
+
+        let chunk = read_leading_chunk(&large_path).expect("should read leading chunk for >32 KiB file");
+        assert!(chunk.len() <= 32 * 1024);
+        assert_eq!(extract_first_heading(&chunk).as_deref(), Some("Large Heading"));
+        assert!(read_leading_chunk(&binary_path).is_none());
+
+        let res = list_workspace_files(root.to_string_lossy().to_string(), None)
+            .await
+            .unwrap();
+        let large_entry = res.files.iter().find(|f| f.name == "large.md").unwrap();
+        assert_eq!(large_entry.first_heading.as_deref(), Some("Large Heading"));
+        let binary_entry = res.files.iter().find(|f| f.name == "binary.md").unwrap();
+        assert_eq!(binary_entry.first_heading, None);
     }
 }

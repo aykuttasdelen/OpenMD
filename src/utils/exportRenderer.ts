@@ -129,6 +129,9 @@ function stripImgPlaceholderAttr(tag: string): string {
 
 function renderFrontmatterFieldValueHtml(value: FrontmatterField['value']): string {
   if (Array.isArray(value)) {
+    if (value.length === 0) {
+      return '<span class="frontmatter-empty">[]</span>';
+    }
     return value
       .map((item) => `<span class="frontmatter-tag">${escapeHtml(item)}</span>`)
       .join('');

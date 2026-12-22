@@ -6,6 +6,7 @@ import type {
   RecoverFileResult,
   Tab,
 } from '../types/electron';
+import { isPathInsideDir } from '../utils/markdownUtils';
 import { createTabId } from './useTabs';
 
 const DEFAULT_HISTORY_SETTINGS: HistorySettings = {
@@ -13,14 +14,6 @@ const DEFAULT_HISTORY_SETTINGS: HistorySettings = {
   maxVersionsPerFile: 50,
   autosaveIntervalMinutes: 3,
 };
-
-function isPathInsideDir(filePath: string, dirPath: string): boolean {
-  if (!dirPath) return false;
-  if (dirPath.endsWith('/') || dirPath.endsWith('\\')) {
-    return filePath.startsWith(dirPath);
-  }
-  return filePath.startsWith(`${dirPath}/`) || filePath.startsWith(`${dirPath}\\`);
-}
 
 export interface UseHistoryOptions {
   settingsModalOpen: boolean;
@@ -194,6 +187,7 @@ export function useHistory(options: UseHistoryOptions): UseHistoryReturn {
           : t
       )));
       setActiveTabId(existing.id);
+      clearExternalConflict(existing.id);
       setTimeout(() => editorRef.current?.focus(), 60);
     } else {
       openFileInTab(result.filePath, result.fileName, result.content);
@@ -203,7 +197,7 @@ export function useHistory(options: UseHistoryOptions): UseHistoryReturn {
       handleRefreshTree().catch(err => console.warn('Failed to refresh tree after recovery:', err));
     }
     void refreshHistoryStats();
-  }, [setTabs, setActiveTabId, editorRef, openFileInTab, rootFolderPath, handleRefreshTree, refreshHistoryStats]);
+  }, [setTabs, setActiveTabId, clearExternalConflict, editorRef, openFileInTab, rootFolderPath, handleRefreshTree, refreshHistoryStats]);
 
   return {
     historyModalOpen,

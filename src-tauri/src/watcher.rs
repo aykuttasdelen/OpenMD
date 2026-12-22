@@ -446,11 +446,15 @@ fn resolve_display_path(canonical: &Path, targets: &WatchTargets) -> Option<(Str
     if let Some(ref root_canon) = targets.workspace_root_canonical
         && let Ok(rel) = canonical.strip_prefix(root_canon)
     {
-        if rel.as_os_str().is_empty() || is_ignored_relative_path(rel) {
+        if rel.as_os_str().is_empty() {
             return None;
         }
+        let in_workspace = !is_ignored_relative_path(rel);
         if let Some(raw_open) = targets.open_files.get(canonical) {
-            return Some((raw_open.to_string_lossy().to_string(), true));
+            return Some((raw_open.to_string_lossy().to_string(), in_workspace));
+        }
+        if !in_workspace {
+            return None;
         }
         let display = match &targets.workspace_root_raw {
             Some(raw_root) => raw_root.join(rel),
@@ -701,13 +705,12 @@ mod tests {
             ])
             .expect("expected external event");
 
-        assert_eq!(
-            evt.changed_paths,
-            vec![
-                atomic_target.to_string_lossy().to_string(),
-                open_standalone.to_string_lossy().to_string(),
-            ]
-        );
+        let mut expected = vec![
+            atomic_target.to_string_lossy().to_string(),
+            open_standalone.to_string_lossy().to_string(),
+        ];
+        expected.sort();
+        assert_eq!(evt.changed_paths, expected);
         assert!(evt.removed_paths.is_empty());
         assert!(evt.tree_dirty);
 
@@ -717,5 +720,34 @@ mod tests {
             .expect("expected removal event");
         assert_eq!(rm_evt.removed_paths, vec![missing.to_string_lossy().to_string()]);
         assert!(rm_evt.tree_dirty);
+    }
+
+    #[test]
+    fn test_explicitly_opened_file_in_ignored_dot_dir() {
+        let workspace_dir = tempdir().unwrap();
+        let root = normalize_watch_path(workspace_dir.path());
+        let github_dir = root.join(".github");
+        std::fs::create_dir_all(&github_dir).unwrap();
+
+        let open_readme = github_dir.join("README.md");
+        let closed_other = github_dir.join("OTHER.md");
+        std::fs::write(&open_readme, "# Open").unwrap();
+        std::fs::write(&closed_other, "# Closed").unwrap();
+
+        let watcher = WorkspaceWatcher::new(None);
+        watcher
+            .set_targets(Some(root.clone()), vec![open_readme.clone()])
+            .unwrap();
+
+        let evt = watcher
+            .process_raw_events(vec![
+                RawWatchEvent::modified(open_readme.clone()),
+                RawWatchEvent::modified(closed_other),
+            ])
+            .expect("expected external event for explicitly opened dot-dir file");
+
+        assert_eq!(evt.changed_paths, vec![open_readme.to_string_lossy().to_string()]);
+        assert!(evt.removed_paths.is_empty());
+        assert!(!evt.tree_dirty);
     }
 }

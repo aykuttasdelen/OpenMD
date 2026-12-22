@@ -16,6 +16,7 @@ import {
   getNextUntitledTitle,
   getUnsavedTabs,
   isMarkdownFileName,
+  isPathInsideDir,
   mergeHydratedTabs,
   slugifyHeading,
   toggleTaskInMarkdown,
@@ -244,6 +245,9 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
   const [externalDiffResult, setExternalDiffResult] = useState<DiffResult | null>(null);
   const [externalDiffLoading, setExternalDiffLoading] = useState(false);
   const [externalBannerBusy, setExternalBannerBusy] = useState(false);
+  const externalDiffSeqRef = useRef(0);
+  const pendingTabPathsRef = useRef<Map<string, string>>(new Map());
+  const openFilesReadyRef = useRef<Promise<void> | null>(null);
 
   // Session hydration guards for Tauri SQLite drafts
   const sessionHydratedRef = useRef<boolean>(!isTauri());
@@ -292,6 +296,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
         setActiveTabId(savedActive && legacyTabs.some(tab => tab.id === savedActive) ? savedActive : legacyTabs[0].id);
       }
       sessionHydratedRef.current = true;
+      setSessionHydrated(true);
       return;
     }
 
@@ -509,6 +514,15 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
   }, [dismissedPrompt]);
 
   useEffect(() => {
+    for (const [filePath, pendingId] of pendingTabPathsRef.current.entries()) {
+      if (tabs.some(tab => tab.id === pendingId || tab.filePath === filePath)) {
+        pendingTabPathsRef.current.delete(filePath);
+      }
+    }
+  }, [tabs]);
+
+  useEffect(() => {
+    externalDiffSeqRef.current++;
     setExternalDiffOpen(false);
     setExternalDiffResult(null);
     setExternalDiffLoading(false);
@@ -643,6 +657,13 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
       return;
     }
 
+    const pendingId = pendingTabPathsRef.current.get(filePath);
+    if (pendingId) {
+      setActiveTabId(pendingId);
+      setTimeout(() => editorRef.current?.focus(), 60);
+      return;
+    }
+
     const newId = createTabId();
     const newTab: Tab = {
       id: newId,
@@ -653,6 +674,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
       isModified: false,
     };
 
+    pendingTabPathsRef.current.set(filePath, newId);
     setTabs(prev => {
       if (prev.some(tab => tab.filePath === filePath)) {
         return prev;
@@ -775,6 +797,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
         }));
         clearExternalConflict(activeTab.id);
         if (activeTab.id === activeTabId) {
+          externalDiffSeqRef.current++;
           setExternalDiffOpen(false);
           setExternalDiffResult(null);
         }
@@ -1047,7 +1070,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
       const baseName = originalFileName.replace(/\.pdf$/i, '').trim() || 'Belge';
       const desiredTitle = `${baseName} (OCR).md`;
 
-      const newId = `tab-${Date.now()}`;
+      const newId = createTabId();
       let targetDir = destinationDir || defaultSavePath;
       if (!targetDir && window.electronAPI) {
         try {
@@ -1097,7 +1120,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
       setActiveTabId(newId);
       setTimeout(() => editorRef.current?.focus(), 60);
 
-      if (rootFolderPath && finalFilePath?.startsWith(rootFolderPath)) {
+      if (rootFolderPath && finalFilePath && isPathInsideDir(finalFilePath, rootFolderPath)) {
         handleRefreshTree();
       }
     }
@@ -1133,6 +1156,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
           : tab
       )));
       clearExternalConflict(targetTabId);
+      externalDiffSeqRef.current++;
       setExternalDiffOpen(false);
       setExternalDiffResult(null);
       pushToast('info', t('watcher.reloadedToast', { fileName: targetTitle }));
@@ -1147,30 +1171,44 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
   const handleKeepMine = useCallback(() => {
     if (!activeTab) return;
     clearExternalConflict(activeTab.id);
+    externalDiffSeqRef.current++;
     setExternalDiffOpen(false);
     setExternalDiffResult(null);
   }, [activeTab, clearExternalConflict]);
 
   const handleToggleExternalDiff = useCallback(async () => {
     if (externalDiffOpen) {
+      externalDiffSeqRef.current++;
       setExternalDiffOpen(false);
       return;
     }
     const api = getOpenMDAPI();
     if (!api?.diffStrings || !activeTab?.filePath) return;
 
+    const targetTabId = activeTab.id;
+    const targetFilePath = activeTab.filePath;
+    const targetContent = activeTab.content;
+    const seq = ++externalDiffSeqRef.current;
+    const isStale = () =>
+      seq !== externalDiffSeqRef.current || latestHandlersRef.current.activeTabId !== targetTabId;
+
     setExternalDiffOpen(true);
     setExternalDiffLoading(true);
     setExternalDiffResult(null);
     try {
-      const diskContent = await api.readFile(activeTab.filePath);
-      const diff = await api.diffStrings(diskContent, activeTab.content);
+      const diskContent = await api.readFile(targetFilePath);
+      if (isStale()) return;
+      const diff = await api.diffStrings(diskContent, targetContent);
+      if (isStale()) return;
       setExternalDiffResult(diff);
     } catch (err: any) {
+      if (isStale()) return;
       setExternalDiffOpen(false);
       pushToast('error', t('watcher.diffError', { error: err?.message || String(err) }));
     } finally {
-      setExternalDiffLoading(false);
+      if (!isStale()) {
+        setExternalDiffLoading(false);
+      }
     }
   }, [externalDiffOpen, activeTab, pushToast, t]);
 
@@ -1185,7 +1223,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
     }
 
     const changedSet = new Set(event.changedPaths.map(normalizeComparePath));
-    const removedSet = new Set(event.removedPaths.map(normalizeComparePath));
+    const removedPaths = Array.from(new Set(event.removedPaths.map(normalizeComparePath)));
     const currentTabs = latestHandlersRef.current.tabs;
 
     for (const tab of currentTabs) {
@@ -1221,11 +1259,12 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
         } else {
           setExternalConflicts(prev => ({ ...prev, [tab.id]: 'modified' }));
           if (tab.id === latestHandlersRef.current.activeTabId) {
+            externalDiffSeqRef.current++;
             setExternalDiffOpen(false);
             setExternalDiffResult(null);
           }
         }
-      } else if (removedSet.has(normPath)) {
+      } else if (removedPaths.some((rm) => isPathInsideDir(normPath, rm))) {
         setExternalConflicts(prev => ({ ...prev, [tab.id]: 'removed' }));
       }
     }
@@ -1287,10 +1326,18 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
   // Finder Open Files (warm-start event + cold-start pending queue)
   useEffect(() => {
     const api = getOpenMDAPI();
-    if (!api?.onOpenFiles) return;
-    return api.onOpenFiles((paths) => {
+    if (!api?.onOpenFiles) {
+      openFilesReadyRef.current = null;
+      return;
+    }
+    const unlisten = api.onOpenFiles((paths) => {
       void latestHandlersRef.current.openExternalPaths(paths);
     });
+    openFilesReadyRef.current = unlisten?.ready ?? null;
+    return () => {
+      openFilesReadyRef.current = null;
+      unlisten();
+    };
   }, []);
 
   useEffect(() => {
@@ -1298,12 +1345,17 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
     const api = getOpenMDAPI();
     if (!api?.consumePendingOpenedFiles) return;
     let cancelled = false;
-    api.consumePendingOpenedFiles()
-      .then((paths) => {
-        if (!cancelled && paths.length > 0) {
-          void latestHandlersRef.current.openExternalPaths(paths);
-        }
-      })
+    const syncPendingOpenedFiles = async () => {
+      if (openFilesReadyRef.current) {
+        await openFilesReadyRef.current;
+      }
+      if (cancelled) return;
+      const paths = await api.consumePendingOpenedFiles!();
+      if (!cancelled && paths.length > 0) {
+        void latestHandlersRef.current.openExternalPaths(paths);
+      }
+    };
+    syncPendingOpenedFiles()
       .catch((err) => console.warn('Failed to consume pending opened files:', err));
     return () => { cancelled = true; };
   }, [sessionHydrated]);

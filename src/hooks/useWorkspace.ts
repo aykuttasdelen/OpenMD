@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { getOpenMDAPI } from '../api/tauriBridge';
 import type { EditorHandle } from '../components/Editor';
 import type { FileItem, Tab } from '../types/electron';
-import { getBasename } from '../utils/markdownUtils';
+import { getBasename, isPathInsideDir } from '../utils/markdownUtils';
 import { createTabId } from './useTabs';
 import type { ToastKind } from './useToast';
 
@@ -35,14 +35,6 @@ function spliceDirectoryChildren(
     return item;
   });
   return changed ? next : tree;
-}
-
-function isInsidePath(candidatePath: string, basePath: string): boolean {
-  return (
-    candidatePath === basePath ||
-    candidatePath.startsWith(`${basePath}/`) ||
-    candidatePath.startsWith(`${basePath}\\`)
-  );
 }
 
 export interface WorkspaceTabBridge {
@@ -209,7 +201,7 @@ export function useWorkspace(options: UseWorkspaceOptions): UseWorkspaceReturn {
     if (!bridge) return;
     const currentTabs = bridge.tabs;
     const remaining = currentRoot
-      ? currentTabs.filter(tab => !tab.filePath || (!tab.filePath.startsWith(currentRoot + '/') && !tab.filePath.startsWith(currentRoot + '\\')))
+      ? currentTabs.filter(tab => !tab.filePath || !isPathInsideDir(tab.filePath, currentRoot))
       : [];
     const remainingIds = new Set(remaining.map(tab => tab.id));
     for (const tab of currentTabs) {
@@ -225,7 +217,7 @@ export function useWorkspace(options: UseWorkspaceOptions): UseWorkspaceReturn {
   const handleCloseWorkspace = useCallback(() => {
     const currentTabs = tabBridgeRef.current?.tabs ?? [];
     const workspaceTabs = rootFolderPath
-      ? currentTabs.filter(tab => tab.filePath && (tab.filePath.startsWith(rootFolderPath + '/') || tab.filePath.startsWith(rootFolderPath + '\\')))
+      ? currentTabs.filter(tab => tab.filePath && isPathInsideDir(tab.filePath, rootFolderPath))
       : currentTabs;
     const hasUnsavedInWorkspace = workspaceTabs.some(tab => tab.isModified);
     if (hasUnsavedInWorkspace) {
@@ -268,10 +260,12 @@ export function useWorkspace(options: UseWorkspaceOptions): UseWorkspaceReturn {
           filePath: newPath,
         };
       }
-      if (tab.filePath.startsWith(oldPath + '/') || tab.filePath.startsWith(oldPath + '\\')) {
+      if (isPathInsideDir(tab.filePath, oldPath)) {
+        const cleanOld = oldPath.replace(/[/\\]+$/, '');
+        const cleanNew = newPath.replace(/[/\\]+$/, '');
         return {
           ...tab,
-          filePath: newPath + tab.filePath.slice(oldPath.length),
+          filePath: cleanNew + tab.filePath.slice(cleanOld.length),
         };
       }
       return tab;
@@ -291,7 +285,7 @@ export function useWorkspace(options: UseWorkspaceOptions): UseWorkspaceReturn {
       const bridge = tabBridgeRef.current;
       if (bridge) {
         const currentTabs = bridge.tabs;
-        const remaining = currentTabs.filter(tab => !tab.filePath || !isInsidePath(tab.filePath, filePath));
+        const remaining = currentTabs.filter(tab => !tab.filePath || !isPathInsideDir(tab.filePath, filePath));
         const remainingIds = new Set(remaining.map(tab => tab.id));
         for (const tab of currentTabs) {
           if (!remainingIds.has(tab.id)) {

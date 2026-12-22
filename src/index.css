@@ -1181,6 +1181,14 @@ body.is-resizing iframe {
   to { opacity: 1; transform: scale(1); }
 }
 
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
 /* Settings Modal & Toggle Styles */
 .settings-tab-btn {
   display: flex;

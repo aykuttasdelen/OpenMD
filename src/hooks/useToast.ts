@@ -21,6 +21,7 @@ export function useToast(): {
   dismissToast: (id: string) => void;
 } {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastsRef = useRef<ToastItem[]>([]);
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const idCounterRef = useRef(0);
 
@@ -35,7 +36,9 @@ export function useToast(): {
   const dismissToast = useCallback(
     (id: string) => {
       clearTimer(id);
-      setToasts((prev) => prev.filter((item) => item.id !== id));
+      const next = toastsRef.current.filter((item) => item.id !== id);
+      toastsRef.current = next;
+      setToasts(next);
     },
     [clearTimer]
   );
@@ -50,20 +53,25 @@ export function useToast(): {
             ? ERROR_DURATION_MS
             : DEFAULT_DURATION_MS;
 
-      setToasts((prev) => {
-        const overflowCount = prev.length + 1 - MAX_VISIBLE_TOASTS;
-        if (overflowCount > 0) {
-          const evicted = prev.slice(0, overflowCount);
-          evicted.forEach((item) => clearTimer(item.id));
-          return [...prev.slice(overflowCount), { id, kind, message }];
-        }
-        return [...prev, { id, kind, message }];
-      });
+      const prev = toastsRef.current;
+      const overflowCount = prev.length + 1 - MAX_VISIBLE_TOASTS;
+      let next: ToastItem[];
+      if (overflowCount > 0) {
+        const evicted = prev.slice(0, overflowCount);
+        evicted.forEach((item) => clearTimer(item.id));
+        next = [...prev.slice(overflowCount), { id, kind, message }];
+      } else {
+        next = [...prev, { id, kind, message }];
+      }
+      toastsRef.current = next;
+      setToasts(next);
 
       if (effectiveDuration > 0) {
         const timer = setTimeout(() => {
           timersRef.current.delete(id);
-          setToasts((prev) => prev.filter((item) => item.id !== id));
+          const remaining = toastsRef.current.filter((item) => item.id !== id);
+          toastsRef.current = remaining;
+          setToasts(remaining);
         }, effectiveDuration);
         timersRef.current.set(id, timer);
       }

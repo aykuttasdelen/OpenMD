@@ -25,30 +25,39 @@ import {
 } from '../types/electron';
 import { escapeHtml, getExternalLinkHref } from '../utils/markdownUtils';
 
+type UnsubscribeWithReady = (() => void) & { ready?: Promise<void> };
+
 function subscribeEvent<T>(
   eventName: string,
   handler: (payload: T) => void
-): () => void {
+): UnsubscribeWithReady {
   let cancelled = false;
   let unlistenFn: (() => void) | null = null;
 
-  listen<T>(eventName, (event) => {
+  const ready = listen<T>(eventName, (event) => {
     handler(event.payload);
-  }).then((fn) => {
-    if (cancelled) {
-      fn();
-    } else {
-      unlistenFn = fn;
+  }).then(
+    (fn) => {
+      if (cancelled) {
+        fn();
+      } else {
+        unlistenFn = fn;
+      }
+    },
+    (err) => {
+      console.warn(`Failed to subscribe to ${eventName}:`, err);
     }
-  });
+  );
 
-  return () => {
+  const unlisten: UnsubscribeWithReady = () => {
     cancelled = true;
     if (unlistenFn) {
       unlistenFn();
       unlistenFn = null;
     }
   };
+  unlisten.ready = ready;
+  return unlisten;
 }
 
 export interface OpenFileResult {
@@ -372,7 +381,7 @@ export const tauriAPI = {
     return invoke<string[]>('consume_pending_opened_files');
   },
 
-  onOpenFiles: (callback: (paths: string[]) => void): (() => void) => {
+  onOpenFiles: (callback: (paths: string[]) => void): UnsubscribeWithReady => {
     return subscribeEvent<string[]>('app:open-files', callback);
   },
 

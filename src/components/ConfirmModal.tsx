@@ -58,7 +58,11 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   return (
     <div
       className="modal-overlay confirm-modal-overlay"
-      onClick={onCancel}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onCancel();
+        }
+      }}
     >
       <div
         className="palette-box confirm-modal-box"

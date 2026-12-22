@@ -210,7 +210,7 @@ export interface ElectronAPI {
   onWindowClosing: (callback: () => void) => () => void;
   onFileDrop?: (callback: (paths: string[]) => void) => () => void;
   consumePendingOpenedFiles?: () => Promise<string[]>;
-  onOpenFiles?: (callback: (paths: string[]) => void) => () => void;
+  onOpenFiles?: (callback: (paths: string[]) => void) => (() => void) & { ready?: Promise<void> };
   recentsGet?: () => Promise<RecentEntries>;
   recentsAdd?: (kind: 'file' | 'workspace', path: string) => Promise<RecentEntries>;
   recentsClear?: () => Promise<RecentEntries>;
