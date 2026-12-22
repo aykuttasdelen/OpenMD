@@ -52,7 +52,7 @@ export const App: React.FC = () => {
     scrollSyncEnabled, toggleScrollSync,
     typewriterMode, toggleTypewriterMode,
     zenMode, setZenMode, toggleZenMode,
-    splitRatio, resetSplitRatio, sidebarWidth, resetSidebarWidth, dragTarget, setDragTarget,
+    resetSplitRatio, resetSidebarWidth, dragTarget, setDragTarget,
   } = useEditorPreferences({ splitPaneRef });
 
   const [viewMode, setViewMode] = useState<ViewMode>('split');
@@ -174,8 +174,9 @@ export const App: React.FC = () => {
         t,
       });
       pushToast(mode === 'rich' ? 'success' : 'warning', mode === 'rich' ? t('export.richTextSuccess') : t('export.richTextPlainFallback'));
-    } catch (err: any) {
-      pushToast('error', t('export.error', { error: err?.message || String(err) }));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      pushToast('error', t('export.error', { error: msg }));
     }
   }, [activeTab, baseDir, pushToast, t, tabState.defaultSavePath]);
 
@@ -224,6 +225,7 @@ export const App: React.FC = () => {
     handleZoomOut,
     handleResetZoom,
     handleNewFile: tabState.handleNewFile,
+    handleOpenWelcomeGuide: tabState.handleOpenWelcomeGuide,
     handleOpenFile: tabState.handleOpenFile,
     handleOpenFolder: workspace.handleOpenFolder,
     handleCloseWorkspace: workspace.handleCloseWorkspace,
@@ -315,7 +317,7 @@ export const App: React.FC = () => {
       )}
 
       <div className="main-workspace">
-        <div className="sidebar-wrapper" style={{ width: sidebarOpen ? sidebarWidth : 0, display: 'flex', flexShrink: 0 }}>
+        <div className={`sidebar-wrapper ${sidebarOpen ? '' : 'is-collapsed'}`}>
           <Sidebar
             isOpen={sidebarOpen}
             rootPath={workspace.rootFolderPath}
@@ -378,15 +380,15 @@ export const App: React.FC = () => {
 
           {!tabState.defaultSavePath && !tabState.dismissedPrompt && (
             <div className="default-save-banner">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div className="default-save-banner__group">
                 <FolderCheck size={16} color="var(--accent-primary)" />
                 <span>{t('app.defaultSaveLocationPrompt')}</span>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <button className="btn-primary" onClick={tabState.handleSelectDefaultSavePath} style={{ fontSize: 11.5, padding: '3px 10px' }}>
+              <div className="default-save-banner__group">
+                <button className="btn-primary default-save-banner__btn" onClick={tabState.handleSelectDefaultSavePath}>
                   {t('app.chooseFolder')}
                 </button>
-                <button className="btn-icon" onClick={() => tabState.setDismissedPrompt(true)} style={{ width: 20, height: 20 }} title={t('app.later')}>
+                <button className="btn-icon default-save-banner__close" onClick={() => tabState.setDismissedPrompt(true)} title={t('app.later')}>
                   <X size={12} />
                 </button>
               </div>
@@ -395,53 +397,59 @@ export const App: React.FC = () => {
 
           {viewMode !== 'preview' && <FormattingBar onInsert={handleInsertFormat} onFormatTable={() => editorRef.current?.formatTableAtCursor()} />}
 
-          <div ref={splitPaneRef} className="editor-preview-split" style={{ userSelect: dragTarget ? 'none' : 'auto' }}>
-            {(viewMode === 'editor' || viewMode === 'split' || viewMode === 'live') && (
-              <div className="editor-pane" style={{ width: viewMode === 'split' ? `calc(${splitRatio}% - 4px)` : '100%', flex: 'none' }}>
-                <Editor
-                  ref={editorRef}
-                  docId={activeTab?.id || 'default-doc'}
-                  value={activeTab ? activeTab.content : ''}
-                  theme={resolvedTheme}
-                  fontSize={fontSize}
-                  typewriterMode={typewriterMode}
-                  livePreview={viewMode === 'live'}
-                  activeFilePath={activeTab?.filePath}
-                  baseDir={baseDir}
-                  onImageSaved={workspace.handleRefreshTree}
-                  onNavigateRelativeLink={handleNavigateRelativeLink}
-                  onChange={tabState.handleContentChange}
-                  onScrollLine={handleEditorScrollLine}
-                  onCursorChange={handleCursorChange}
-                />
-              </div>
-            )}
+          <div ref={splitPaneRef} className={`editor-preview-split ${dragTarget ? 'is-dragging' : ''}`}>
+            {!tabState.sessionHydrated ? (
+              <div className="session-hydrating-placeholder" aria-hidden="true" />
+            ) : (
+              <>
+                {(viewMode === 'editor' || viewMode === 'split' || viewMode === 'live') && (
+                  <div className={`editor-pane ${viewMode === 'split' ? 'editor-pane--split' : 'editor-pane--full'}`}>
+                    <Editor
+                      ref={editorRef}
+                      docId={activeTab?.id || 'default-doc'}
+                      value={activeTab ? activeTab.content : ''}
+                      theme={resolvedTheme}
+                      fontSize={fontSize}
+                      typewriterMode={typewriterMode}
+                      livePreview={viewMode === 'live'}
+                      activeFilePath={activeTab?.filePath}
+                      baseDir={baseDir}
+                      onImageSaved={workspace.handleRefreshTree}
+                      onNavigateRelativeLink={handleNavigateRelativeLink}
+                      onChange={tabState.handleContentChange}
+                      onScrollLine={handleEditorScrollLine}
+                      onCursorChange={handleCursorChange}
+                    />
+                  </div>
+                )}
 
-            {viewMode === 'split' && (
-              <div
-                className={`split-resizer ${dragTarget === 'split' ? 'dragging' : ''}`}
-                onMouseDown={(e) => { e.preventDefault(); setDragTarget('split'); }}
-                onDoubleClick={resetSplitRatio}
-              >
-                <div className="split-resizer-line" />
-              </div>
-            )}
+                {viewMode === 'split' && (
+                  <div
+                    className={`split-resizer ${dragTarget === 'split' ? 'dragging' : ''}`}
+                    onMouseDown={(e) => { e.preventDefault(); setDragTarget('split'); }}
+                    onDoubleClick={resetSplitRatio}
+                  >
+                    <div className="split-resizer-line" />
+                  </div>
+                )}
 
-            {(viewMode === 'preview' || viewMode === 'split') && (
-              <div className="preview-pane" style={{ width: viewMode === 'split' ? `calc(${100 - splitRatio}% - 4px)` : '100%', flex: 'none' }}>
-                <Preview
-                  scrollRef={previewScrollRef}
-                  content={activeTab ? activeTab.content : ''}
-                  theme={resolvedTheme}
-                  fontSize={fontSize}
-                  activeFilePath={activeTab?.filePath}
-                  rootPath={workspace.rootFolderPath}
-                  baseDir={baseDir}
-                  onToggleTask={tabState.handleToggleTask}
-                  onNavigateRelativeLink={handleNavigateRelativeLink}
-                  onPreviewScroll={handlePreviewScrollLine}
-                />
-              </div>
+                {(viewMode === 'preview' || viewMode === 'split') && (
+                  <div className={`preview-pane ${viewMode === 'split' ? 'preview-pane--split' : 'preview-pane--full'}`}>
+                    <Preview
+                      scrollRef={previewScrollRef}
+                      content={activeTab ? activeTab.content : ''}
+                      theme={resolvedTheme}
+                      fontSize={fontSize}
+                      activeFilePath={activeTab?.filePath}
+                      rootPath={workspace.rootFolderPath}
+                      baseDir={baseDir}
+                      onToggleTask={tabState.handleToggleTask}
+                      onNavigateRelativeLink={handleNavigateRelativeLink}
+                      onPreviewScroll={handlePreviewScrollLine}
+                    />
+                  </div>
+                )}
+              </>
             )}
           </div>
 
@@ -535,6 +543,7 @@ export const App: React.FC = () => {
         historyStats={history.historyStats}
         onUpdateHistorySettings={typeof window !== 'undefined' && window.electronAPI?.historyUpdateSettings ? history.handleUpdateHistorySettings : undefined}
         onClearAllHistory={typeof window !== 'undefined' && window.electronAPI?.historyClearAll ? history.handleClearAllHistory : undefined}
+        onOpenWelcomeGuide={tabState.handleOpenWelcomeGuide}
         onConfirm={requestConfirm}
       />
 

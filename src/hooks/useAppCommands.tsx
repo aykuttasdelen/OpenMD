@@ -3,7 +3,7 @@ import {
   FilePlus, FolderOpen, Save, Sidebar as SidebarIcon, Columns2, FileEdit, Eye, PenLine, Share2,
   Sun, Moon, Search, ZoomIn, ZoomOut, RotateCcw, CheckCircle2, Copy,
   Settings as SettingsIcon, XCircle, ScanText, History, TableProperties,
-  Maximize2, AlignCenter, ArrowUpDown,
+  Maximize2, AlignCenter, ArrowUpDown, BookOpen,
 } from 'lucide-react';
 import type { CommandItem } from '../components/CommandPalette';
 import type { EditorHandle } from '../components/Editor';
@@ -38,6 +38,7 @@ export interface UseAppCommandsParams {
   handleZoomOut: () => void;
   handleResetZoom: () => void;
   handleNewFile: () => void;
+  handleOpenWelcomeGuide: () => void;
   handleOpenFile: () => void;
   handleOpenFolder: () => void;
   handleCloseWorkspace: () => void;
@@ -80,6 +81,7 @@ export function useAppCommands({
   handleZoomOut,
   handleResetZoom,
   handleNewFile,
+  handleOpenWelcomeGuide,
   handleOpenFile,
   handleOpenFolder,
   handleCloseWorkspace,
@@ -289,8 +291,9 @@ export function useAppCommands({
     { id: 'cmd-typewriter-mode', title: t('command.typewriterMode'), icon: <AlignCenter size={16} />, action: toggleTypewriterMode },
     { id: 'cmd-scroll-sync', title: t('command.scrollSync'), icon: <ArrowUpDown size={16} />, action: toggleScrollSync },
     { id: 'cmd-theme', title: t('command.themeToggle', { target: resolvedTheme === 'dark' ? t('settings.themeLight') : t('settings.themeDark') }), icon: resolvedTheme === 'dark' ? <Sun size={16} /> : <Moon size={16} />, action: toggleTheme },
+    { id: 'cmd-open-welcome', title: t('command.openWelcomeGuide'), icon: <BookOpen size={16} />, action: handleOpenWelcomeGuide },
   ], [
-    t, handleNewFile, handleOpenFile, handleOpenFolder,
+    t, handleNewFile, handleOpenWelcomeGuide, handleOpenFile, handleOpenFolder,
     handleCloseWorkspace, handleSaveFile, autoSaveEnabled,
     setAutoSaveEnabled, activeTab, resolvedTheme, toggleTheme,
     handleZoomIn, handleZoomOut, handleResetZoom, toggleZenMode, toggleTypewriterMode,

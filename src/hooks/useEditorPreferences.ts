@@ -171,6 +171,14 @@ export function useEditorPreferences(options?: UseEditorPreferencesOptions) {
     writeStorage(STORAGE_KEYS.TYPEWRITER_MODE, String(typewriterMode));
   }, [typewriterMode]);
 
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      const rootStyle = document.documentElement.style;
+      rootStyle.setProperty('--sidebar-width', `${sidebarWidth}px`);
+      rootStyle.setProperty('--split-ratio', `${splitRatio}%`);
+    }
+  }, [sidebarWidth, splitRatio]);
+
   // Unified rAF drag resizing for split pane and sidebar
   useEffect(() => {
     if (!dragTarget || typeof window === 'undefined') return;

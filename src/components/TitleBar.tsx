@@ -64,18 +64,8 @@ export const TitleBar: React.FC<TitleBarProps> = React.memo(({
 }) => {
   const { t } = useTranslation();
 
-  const handleDoubleClick = (e: React.MouseEvent) => {
-    const target = e.target as HTMLElement;
-    if (target.closest('button') || target.closest('input') || target.closest('select')) {
-      return;
-    }
-    if (window.electronAPI?.toggleMaximize) {
-      window.electronAPI.toggleMaximize();
-    }
-  };
-
   return (
-    <header className="titlebar" data-tauri-drag-region onDoubleClick={handleDoubleClick}>
+    <header className="titlebar" data-tauri-drag-region>
       {/* Left section: traffic lights spacer + left toolbar buttons */}
       <div className="titlebar-left-wrapper">
         <div className="titlebar-traffic-lights-spacer" />
@@ -111,12 +101,8 @@ export const TitleBar: React.FC<TitleBarProps> = React.memo(({
         </div>
       </div>
 
-      {/* Center: App Title */}
-      <div className="titlebar-center" data-tauri-drag-region>
-        <div className="doc-title-badge app-title-badge" data-tauri-drag-region>
-          <span className="app-title-text" data-tauri-drag-region>OpenMD</span>
-        </div>
-      </div>
+      {/* Flexible drag region separating left and right toolbar groups */}
+      <div className="titlebar-drag-spacer" data-tauri-drag-region />
 
       {/* Right controls */}
       <div className="titlebar-right">

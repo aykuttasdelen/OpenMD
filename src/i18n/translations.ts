@@ -181,6 +181,7 @@ export const translations: Record<Language, Translations> = {
     'command.scrollSync': 'Kaydırma Senkronunu Aç / Kapat',
     'command.formatTable': 'Tabloyu Hizala / Biçimlendir',
     'command.formatTableDesc': 'İmleçteki GFM Markdown tablosunu hizala',
+    'command.openWelcomeGuide': 'Hoş Geldiniz Kılavuzunu Aç',
     'command.noResults': 'Sonuç bulunamadı',
 
     // ExportModal
@@ -269,6 +270,13 @@ export const translations: Record<Language, Translations> = {
     'settings.aboutPlatform': 'Platform',
     'settings.aboutAuthor': 'Geliştirici',
     'settings.aboutSource': 'Kaynak Kod',
+    'settings.aboutOpenWelcome': 'Hoş Geldiniz Kılavuzunu Aç',
+    'settings.sectionAppearance': 'Dil & Görünüm',
+    'settings.sectionSaveLocation': 'Kayıt Konumu',
+    'settings.sectionSavingBehavior': 'Otomatik Kayıt & Kenar Çubuğu',
+    'settings.sectionTypography': 'Yazı Tipi & Yerleşim',
+    'settings.sectionBehavior': 'Editör Davranışı',
+    'settings.sectionAppInfo': 'Uygulama Bilgileri',
     'settings.useDocumentsDefault': 'Varsayılan Yap (Belgeler)',
     'settings.close': 'Kapat',
     'settings.historyTitle': 'Yerel Sürüm Geçmişi',
@@ -589,6 +597,7 @@ export const translations: Record<Language, Translations> = {
     'command.scrollSync': 'Toggle Bidirectional Scroll Sync',
     'command.formatTable': 'Format Markdown Table',
     'command.formatTableDesc': 'Align the GFM Markdown table at cursor',
+    'command.openWelcomeGuide': 'Open Welcome Guide',
     'command.noResults': 'No results found',
 
     // ExportModal
@@ -677,6 +686,13 @@ export const translations: Record<Language, Translations> = {
     'settings.aboutPlatform': 'Platform',
     'settings.aboutAuthor': 'Developer',
     'settings.aboutSource': 'Source Code',
+    'settings.aboutOpenWelcome': 'Open Welcome Guide',
+    'settings.sectionAppearance': 'Language & Appearance',
+    'settings.sectionSaveLocation': 'Save Location',
+    'settings.sectionSavingBehavior': 'Saving & Sidebar',
+    'settings.sectionTypography': 'Typography & Layout',
+    'settings.sectionBehavior': 'Editor Behavior',
+    'settings.sectionAppInfo': 'Application Details',
     'settings.useDocumentsDefault': 'Set Default (Documents)',
     'settings.close': 'Close',
     'settings.historyTitle': 'Local Version History',

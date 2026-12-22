@@ -38,9 +38,12 @@ const STORAGE_KEYS = {
   DEFAULT_SAVE_PATH: 'openmd-default-save-path',
   AUTO_SAVE_TO_DEFAULT: 'openmd-auto-save-to-default',
   DISMISSED_PROMPT: 'openmd-dismissed-save-prompt',
+  WELCOME_SHOWN: 'openmd-welcome-guide-shown-v1',
 };
 
 const PREF_MIGRATED_LOCAL_STORAGE = 'migrated_local_storage_v1';
+const PREF_WELCOME_GUIDE_SHOWN = 'welcome_guide_shown_v1';
+const WELCOME_FILE_NAME = 'Hoş Geldiniz.md';
 
 function normalizeComparePath(filePath: string): string {
   const trimmed = filePath.replace(/[/\\]+$/, '');
@@ -50,11 +53,89 @@ function normalizeComparePath(filePath: string): string {
 function createWelcomeTab(): Tab {
   return {
     id: 'tab-welcome',
-    title: 'Hoş Geldiniz.md',
+    title: WELCOME_FILE_NAME,
     content: DEFAULT_WELCOME_MARKDOWN,
     savedContent: DEFAULT_WELCOME_MARKDOWN,
     isModified: false,
   };
+}
+
+function createUntitledTab(untitledPrefix: string): Tab {
+  const title = `${untitledPrefix}.md`;
+  return {
+    id: createTabId(),
+    title,
+    content: `# ${untitledPrefix}\n\n`,
+    savedContent: '',
+    isModified: false,
+  };
+}
+
+function wasWelcomeShownLocally(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.WELCOME_SHOWN) === 'true';
+  } catch (err: unknown) {
+    console.warn('Failed to read welcome guide flag from localStorage:', err);
+    return false;
+  }
+}
+
+function markWelcomeShownLocally(): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.WELCOME_SHOWN, 'true');
+  } catch (err: unknown) {
+    console.warn('Failed to persist welcome guide flag to localStorage:', err);
+  }
+}
+
+async function createFirstLaunchWelcomeTab(
+  api: NonNullable<Window['electronAPI']>,
+  configuredDefaultSavePath: string | null
+): Promise<Tab> {
+  try {
+    let targetDir: string | null =
+      configuredDefaultSavePath && configuredDefaultSavePath.trim()
+        ? configuredDefaultSavePath.trim()
+        : null;
+
+    if (!targetDir) {
+      const docFn = api.getDefaultDocumentsDir || api.getDocumentsDir;
+      const docsDir = docFn ? await docFn() : null;
+      if (docsDir && api.createDirectory) {
+        targetDir = await api.createDirectory(docsDir, 'OpenMD');
+      }
+    }
+
+    if (targetDir) {
+      const welcomePath = `${targetDir.replace(/[/\\]+$/, '')}/${WELCOME_FILE_NAME}`;
+      try {
+        const existingContent = await api.readFile(welcomePath);
+        return {
+          id: createTabId(),
+          title: WELCOME_FILE_NAME,
+          filePath: welcomePath,
+          content: existingContent,
+          savedContent: existingContent,
+          isModified: false,
+        };
+      } catch (_readErr: unknown) {
+        // File does not exist yet — create it on disk without overwriting any user copy
+      }
+
+      await api.writeFile(welcomePath, DEFAULT_WELCOME_MARKDOWN, 'manual');
+      return {
+        id: createTabId(),
+        title: WELCOME_FILE_NAME,
+        filePath: welcomePath,
+        content: DEFAULT_WELCOME_MARKDOWN,
+        savedContent: DEFAULT_WELCOME_MARKDOWN,
+        isModified: false,
+      };
+    }
+  } catch (err: unknown) {
+    console.warn('Failed to create first-launch welcome file, falling back to in-memory tab:', err);
+  }
+  return createWelcomeTab();
 }
 
 function parseStoredTabs(raw: string | null): Tab[] | null {
@@ -73,8 +154,8 @@ function parseStoredTabs(raw: string | null): Tab[] | null {
         typeof item.isModified === 'boolean'
     );
     return valid.length > 0 ? valid : null;
-  } catch (e) {
-    console.warn('Failed to parse saved tabs session:', e);
+  } catch (err: unknown) {
+    console.warn('Failed to parse saved tabs session:', err);
     return null;
   }
 }
@@ -82,8 +163,8 @@ function parseStoredTabs(raw: string | null): Tab[] | null {
 function saveTabsToLocalStorage(tabsToSave: Tab[]): void {
   try {
     localStorage.setItem(STORAGE_KEYS.TABS, JSON.stringify(tabsToSave));
-  } catch (e) {
-    console.warn('Failed to save tabs session:', e);
+  } catch (err: unknown) {
+    console.warn('Failed to save tabs session:', err);
   }
 }
 
@@ -152,6 +233,7 @@ export interface UseTabsReturn {
   clearExternalConflict: (tabId: string) => void;
   handleContentChange: (newContent: string, docId?: string) => void;
   handleNewFile: () => void;
+  handleOpenWelcomeGuide: () => void;
   openFileInTab: (filePath: string, name: string, content: string) => void;
   handleOpenFile: () => Promise<void>;
   openExternalPaths: (paths: string[]) => Promise<void>;
@@ -205,16 +287,24 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
     if (!isTauri()) {
       const savedTabs = parseStoredTabs(localStorage.getItem(STORAGE_KEYS.TABS));
       if (savedTabs) return savedTabs;
+      if (wasWelcomeShownLocally()) {
+        return [createUntitledTab(t('app.untitled') || 'İsimsiz')];
+      }
+      markWelcomeShownLocally();
+      return [createWelcomeTab()];
     }
-    return [createWelcomeTab()];
+    return [];
   });
 
   const [activeTabId, setActiveTabId] = useState<string>(() => {
-    const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
-    if (savedActive && tabs.some(tab => tab.id === savedActive)) {
-      return savedActive;
+    if (!isTauri()) {
+      const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
+      if (savedActive && tabs.some(tab => tab.id === savedActive)) {
+        return savedActive;
+      }
+      return tabs[0]?.id || 'tab-welcome';
     }
-    return tabs[0]?.id || 'tab-welcome';
+    return '';
   });
 
   // Settings & Storage Options
@@ -287,13 +377,45 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
   useEffect(() => {
     if (!isTauri()) return;
     const api = window.electronAPI;
+    const createEmptyFallbackTab = (): Tab => createUntitledTab(t('app.untitled') || 'İsimsiz');
+
     if (!api?.sessionLoadDrafts || !api?.sessionGetPrefs || !api?.sessionSetPref) {
       useLocalStorageDraftsRef.current = true;
       const legacyTabs = parseStoredTabs(localStorage.getItem(STORAGE_KEYS.TABS));
-      if (legacyTabs && !dirtyBeforeHydrationRef.current) {
-        setTabs(legacyTabs);
-        const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
-        setActiveTabId(savedActive && legacyTabs.some(tab => tab.id === savedActive) ? savedActive : legacyTabs[0].id);
+      if (!dirtyBeforeHydrationRef.current) {
+        if (legacyTabs) {
+          markWelcomeShownLocally();
+          setTabs(legacyTabs);
+          const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
+          setActiveTabId(savedActive && legacyTabs.some(tab => tab.id === savedActive) ? savedActive : legacyTabs[0].id);
+        } else if (wasWelcomeShownLocally()) {
+          const blankTab = createEmptyFallbackTab();
+          setTabs([blankTab]);
+          setActiveTabId(blankTab.id);
+        } else {
+          markWelcomeShownLocally();
+          setTabs([createWelcomeTab()]);
+          setActiveTabId('tab-welcome');
+        }
+      } else if (legacyTabs) {
+        markWelcomeShownLocally();
+        const merged = mergeHydratedTabs(legacyTabs, latestHandlersRef.current.tabs);
+        setTabs(prev => mergeHydratedTabs(legacyTabs, prev));
+        setActiveTabId(prevActive =>
+          merged.some(tab => tab.id === prevActive) ? prevActive : merged[0].id
+        );
+      } else if (latestHandlersRef.current.tabs.length === 0) {
+        if (wasWelcomeShownLocally()) {
+          const blankTab = createEmptyFallbackTab();
+          setTabs(prev => (prev.length > 0 ? prev : [blankTab]));
+          setActiveTabId(prevActive => prevActive || blankTab.id);
+        } else {
+          markWelcomeShownLocally();
+          setTabs(prev => (prev.length > 0 ? prev : [createWelcomeTab()]));
+          setActiveTabId(prevActive => prevActive || 'tab-welcome');
+        }
+      } else {
+        markWelcomeShownLocally();
       }
       sessionHydratedRef.current = true;
       setSessionHydrated(true);
@@ -301,6 +423,13 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
     }
 
     let cancelled = false;
+
+    const markWelcomeShown = () => {
+      markWelcomeShownLocally();
+      void api.sessionSetPref(PREF_WELCOME_GUIDE_SHOWN, 'true').catch((err: unknown) => {
+        console.warn('Failed to persist welcome guide flag:', err);
+      });
+    };
 
     const persistDraftsNow = async (tabsToSave: Tab[]): Promise<boolean> => {
       if (!api.sessionSaveDrafts) {
@@ -310,7 +439,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
       try {
         await api.sessionSaveDrafts(tabsToSave.map((tab, index) => tabToDraft(tab, index)));
         return true;
-      } catch (err) {
+      } catch (err: unknown) {
         console.warn('Failed to save session drafts to SQLite, falling back to localStorage:', err);
         saveTabsToLocalStorage(tabsToSave);
         return false;
@@ -348,6 +477,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
               merged.some(tab => tab.id === prevActive) ? prevActive : merged[0].id
             );
           }
+          markWelcomeShown();
           sessionHydratedRef.current = true;
           setSessionHydrated(true);
           return;
@@ -357,6 +487,27 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
         const prefs = await api.sessionGetPrefs();
         if (cancelled) return;
 
+        const welcomeAlreadyShown =
+          prefs[PREF_WELCOME_GUIDE_SHOWN] === 'true' || wasWelcomeShownLocally();
+
+        const openFirstLaunchOrBlankTab = async () => {
+          if (!welcomeAlreadyShown) {
+            const configuredDefault = localStorage.getItem(STORAGE_KEYS.DEFAULT_SAVE_PATH) || null;
+            const welcomeTab = await createFirstLaunchWelcomeTab(api, configuredDefault);
+            if (cancelled) return;
+            markWelcomeShown();
+            setTabs(prev => (prev.length > 0 ? prev : [welcomeTab]));
+            setActiveTabId(prevActive => prevActive || welcomeTab.id);
+          } else {
+            if (prefs[PREF_WELCOME_GUIDE_SHOWN] !== 'true') {
+              markWelcomeShown();
+            }
+            const blankTab = createEmptyFallbackTab();
+            setTabs(prev => (prev.length > 0 ? prev : [blankTab]));
+            setActiveTabId(prevActive => prevActive || blankTab.id);
+          }
+        };
+
         if (prefs[PREF_MIGRATED_LOCAL_STORAGE] !== 'true') {
           const legacyTabs = parseStoredTabs(localStorage.getItem(STORAGE_KEYS.TABS));
           if (legacyTabs) {
@@ -364,16 +515,18 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
               try {
                 await api.sessionSaveDrafts(legacyTabs.map((tab, index) => tabToDraft(tab, index)));
                 if (cancelled) return;
-                await api.sessionSetPref(PREF_MIGRATED_LOCAL_STORAGE, 'true').catch((err) => {
+                await api.sessionSetPref(PREF_MIGRATED_LOCAL_STORAGE, 'true').catch((err: unknown) => {
                   console.warn('Failed to persist migration flag:', err);
                 });
                 if (cancelled) return;
+                if (!welcomeAlreadyShown) markWelcomeShown();
                 setTabs(legacyTabs);
                 setActiveTabId(pickActiveTabId(legacyTabs));
-              } catch (saveErr) {
+              } catch (saveErr: unknown) {
                 console.warn('Failed to migrate localStorage tabs to SQLite, using localStorage fallback:', saveErr);
                 if (cancelled) return;
                 useLocalStorageDraftsRef.current = true;
+                markWelcomeShownLocally();
                 setTabs(legacyTabs);
                 setActiveTabId(pickActiveTabId(legacyTabs));
               }
@@ -382,12 +535,14 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
               const saved = await persistDraftsNow(merged);
               if (cancelled) return;
               if (saved) {
-                await api.sessionSetPref(PREF_MIGRATED_LOCAL_STORAGE, 'true').catch((err) => {
+                await api.sessionSetPref(PREF_MIGRATED_LOCAL_STORAGE, 'true').catch((err: unknown) => {
                   console.warn('Failed to persist migration flag:', err);
                 });
                 if (cancelled) return;
+                if (!welcomeAlreadyShown) markWelcomeShown();
               } else {
                 useLocalStorageDraftsRef.current = true;
+                markWelcomeShownLocally();
               }
               setTabs(prev => mergeHydratedTabs(legacyTabs, prev));
               setActiveTabId(prevActive =>
@@ -395,40 +550,67 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
               );
             }
           } else {
-            api.sessionSetPref(PREF_MIGRATED_LOCAL_STORAGE, 'true').catch((err) => {
+            api.sessionSetPref(PREF_MIGRATED_LOCAL_STORAGE, 'true').catch((err: unknown) => {
               console.warn('Failed to persist migration flag:', err);
             });
-            if (dirtyBeforeHydrationRef.current) {
+            if (dirtyBeforeHydrationRef.current && latestHandlersRef.current.tabs.length > 0) {
               await persistDraftsNow(latestHandlersRef.current.tabs);
+              if (cancelled) return;
+              if (!welcomeAlreadyShown) markWelcomeShown();
+            } else {
+              await openFirstLaunchOrBlankTab();
               if (cancelled) return;
             }
           }
-        } else if (dirtyBeforeHydrationRef.current) {
+        } else if (dirtyBeforeHydrationRef.current && latestHandlersRef.current.tabs.length > 0) {
           await persistDraftsNow(latestHandlersRef.current.tabs);
+          if (cancelled) return;
+          if (!welcomeAlreadyShown) markWelcomeShown();
+        } else {
+          await openFirstLaunchOrBlankTab();
           if (cancelled) return;
         }
 
         sessionHydratedRef.current = true;
         setSessionHydrated(true);
-      } catch (err) {
+      } catch (err: unknown) {
         console.warn('Failed to load session drafts from SQLite, falling back to localStorage:', err);
         if (cancelled) return;
         useLocalStorageDraftsRef.current = true;
         const legacyTabs = parseStoredTabs(localStorage.getItem(STORAGE_KEYS.TABS));
         if (!dirtyBeforeHydrationRef.current) {
           if (legacyTabs) {
+            markWelcomeShownLocally();
             setTabs(legacyTabs);
             setActiveTabId(pickActiveTabId(legacyTabs));
+          } else if (wasWelcomeShownLocally()) {
+            const blankTab = createEmptyFallbackTab();
+            setTabs([blankTab]);
+            setActiveTabId(blankTab.id);
+          } else {
+            markWelcomeShownLocally();
+            setTabs([createWelcomeTab()]);
+            setActiveTabId('tab-welcome');
           }
         } else if (legacyTabs) {
+          markWelcomeShownLocally();
           const merged = mergeHydratedTabs(legacyTabs, latestHandlersRef.current.tabs);
           saveTabsToLocalStorage(merged);
           setTabs(prev => mergeHydratedTabs(legacyTabs, prev));
           setActiveTabId(prevActive =>
             merged.some(tab => tab.id === prevActive) ? prevActive : merged[0].id
           );
-        } else {
+        } else if (latestHandlersRef.current.tabs.length > 0) {
+          markWelcomeShownLocally();
           saveTabsToLocalStorage(latestHandlersRef.current.tabs);
+        } else if (wasWelcomeShownLocally()) {
+          const blankTab = createEmptyFallbackTab();
+          setTabs(prev => (prev.length > 0 ? prev : [blankTab]));
+          setActiveTabId(prevActive => prevActive || blankTab.id);
+        } else {
+          markWelcomeShownLocally();
+          setTabs(prev => (prev.length > 0 ? prev : [createWelcomeTab()]));
+          setActiveTabId(prevActive => prevActive || 'tab-welcome');
         }
         sessionHydratedRef.current = true;
         setSessionHydrated(true);
@@ -454,7 +636,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
       const api = window.electronAPI;
       if (isTauri() && !useLocalStorageDraftsRef.current && api?.sessionSaveDrafts) {
         const drafts = tabs.map((tab, index) => tabToDraft(tab, index));
-        api.sessionSaveDrafts(drafts).catch((err) => {
+        api.sessionSaveDrafts(drafts).catch((err: unknown) => {
           console.warn('Failed to save session drafts to SQLite, falling back to localStorage:', err);
           saveTabsToLocalStorage(tabs);
         });
@@ -489,7 +671,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
               localStorage.setItem(STORAGE_KEYS.DEFAULT_SAVE_PATH, dir);
             }
           }
-        } catch (err) {
+        } catch (err: unknown) {
           console.warn('Failed to retrieve default documents directory:', err);
         }
       }
@@ -529,6 +711,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
   }, [activeTabId]);
 
   const handleContentChange = useCallback((newContent: string, docId?: string) => {
+    if (!sessionHydratedRef.current) dirtyBeforeHydrationRef.current = true;
     const targetId = docId || activeTabId;
     setTabs(prev => prev.map(tab => {
       if (tab.id === targetId) {
@@ -598,7 +781,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
             handleRefreshTree();
           }
         }
-      } catch (err) {
+      } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         setAutoSaveError(msg || 'Auto-save error');
         console.error('Auto-save error:', err);
@@ -624,6 +807,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
 
   // Draft-only new tab creation (no pre-created file on disk; persisted via session_drafts)
   const handleNewFile = useCallback(() => {
+    if (!sessionHydratedRef.current) dirtyBeforeHydrationRef.current = true;
     const newId = createTabId();
     const untitledPrefix = t('app.untitled') || 'İsimsiz';
 
@@ -649,7 +833,22 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
     setTimeout(() => editorRef.current?.focus(), 60);
   }, [tabs, t, editorRef]);
 
+  const handleOpenWelcomeGuide = useCallback(() => {
+    if (!sessionHydratedRef.current) dirtyBeforeHydrationRef.current = true;
+    const existing = latestHandlersRef.current.tabs.find(tab => tab.id === 'tab-welcome');
+    if (existing) {
+      setActiveTabId('tab-welcome');
+      setTimeout(() => editorRef.current?.focus(), 60);
+      return;
+    }
+    const welcomeTab = createWelcomeTab();
+    setTabs(prev => (prev.some(tab => tab.id === 'tab-welcome') ? prev : [...prev, welcomeTab]));
+    setActiveTabId('tab-welcome');
+    setTimeout(() => editorRef.current?.focus(), 60);
+  }, [editorRef]);
+
   const openFileInTab = useCallback((filePath: string, name: string, content: string) => {
+    if (!sessionHydratedRef.current) dirtyBeforeHydrationRef.current = true;
     const existing = latestHandlersRef.current.tabs.find(tab => tab.filePath === filePath);
     if (existing) {
       setActiveTabId(existing.id);
@@ -691,20 +890,22 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
         const result = await window.electronAPI.openFileDialog();
         if (result) {
           openFileInTab(result.filePath, result.name, result.content);
-          void window.electronAPI.recentsAdd?.('file', result.filePath).catch((err) => {
+          void window.electronAPI.recentsAdd?.('file', result.filePath).catch((err: unknown) => {
             console.warn('Failed to record recent file:', err);
           });
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.error('File open error:', err);
-        pushToast('error', t('app.fileOpenError', { error: err.message }));
+        const msg = err instanceof Error ? err.message : String(err);
+        pushToast('error', t('app.fileOpenError', { error: msg }));
       }
     } else {
       const input = document.createElement('input');
       input.type = 'file';
       input.accept = '.md,.mdx,.markdown,.txt';
-      input.onchange = async (e: any) => {
-        const file = e.target.files?.[0];
+      input.onchange = async (e: Event) => {
+        const target = e.target as HTMLInputElement | null;
+        const file = target?.files?.[0];
         if (file) {
           const content = await file.text();
           openFileInTab(file.name, file.name, content);
@@ -737,12 +938,13 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
       try {
         const content = await api.readFile(rawPath);
         openFileInTab(rawPath, name, content);
-        void api.recentsAdd?.('file', rawPath).catch((err) => {
+        void api.recentsAdd?.('file', rawPath).catch((err: unknown) => {
           console.warn('Failed to record recent file:', err);
         });
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.warn('Failed to open external file:', rawPath, err);
-        pushToast('error', t('app.fileOpenError', { error: err?.message || String(err) }));
+        const msg = err instanceof Error ? err.message : String(err);
+        pushToast('error', t('app.fileOpenError', { error: msg }));
       }
     }
   }, [openFileInTab, setOcrInitialPdfPath, setOcrModalOpen, pushToast, t]);
@@ -756,11 +958,12 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
       if (!targetPath) return;
       const content = await api.readFile(targetPath);
       openFileInTab(targetPath, getBasename(targetPath), content);
-      void api.recentsAdd?.('file', targetPath).catch((err) => {
+      void api.recentsAdd?.('file', targetPath).catch((err: unknown) => {
         console.warn('Failed to record recent file:', err);
       });
-    } catch (err: any) {
-      pushToast('error', t('app.fileOpenError', { error: err?.message || String(err) }));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      pushToast('error', t('app.fileOpenError', { error: msg }));
     }
   }, [openFileInTab, pushToast, t]);
 
@@ -805,11 +1008,12 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
         if (rootFolderPath) {
           handleRefreshTree();
         }
-        void window.electronAPI.recentsAdd?.('file', targetPath).catch((err) => {
+        void window.electronAPI.recentsAdd?.('file', targetPath).catch((err: unknown) => {
           console.warn('Failed to record recent file:', err);
         });
-      } catch (err: any) {
-        pushToast('error', t('app.fileSaveError', { error: err.message }));
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        pushToast('error', t('app.fileSaveError', { error: msg }));
       }
     } else {
       const blob = new Blob([activeTab.content], { type: 'text/markdown;charset=utf-8' });
@@ -911,8 +1115,9 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
             isModified: false,
           } : item));
           clearExternalConflict(tab.id);
-        } catch (err: any) {
-          pushToast('error', t('app.fileSaveError', { error: err.message }));
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          pushToast('error', t('app.fileSaveError', { error: msg }));
           return;
         }
       }
@@ -985,8 +1190,8 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
           setDismissedPrompt(true);
         }
       }
-    } catch (e) {
-      console.warn('Failed to set documents as default:', e);
+    } catch (err: unknown) {
+      console.warn('Failed to set documents as default:', err);
     }
   }, []);
 
@@ -1014,10 +1219,10 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
         const content = await api.readFile(targetPath);
         openFileInTab(targetPath, getBasename(targetPath), content);
         targetContent = content;
-        void api.recentsAdd?.('file', targetPath).catch((err) => {
+        void api.recentsAdd?.('file', targetPath).catch((err: unknown) => {
           console.warn('Failed to record recent file:', err);
         });
-      } catch {
+      } catch (_err: unknown) {
         pushToast('warning', t('preview.linkTargetNotFound', { path: getBasename(targetPath) }));
         return;
       }
@@ -1059,6 +1264,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
     destination: 'newTab' | 'append',
     destinationDir?: string
   ) => {
+    if (!sessionHydratedRef.current) dirtyBeforeHydrationRef.current = true;
     if (destination === 'append' && activeTab) {
       if (destinationDir && !defaultSavePath) {
         setDefaultSavePath(destinationDir);
@@ -1082,7 +1288,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
               localStorage.setItem(STORAGE_KEYS.DEFAULT_SAVE_PATH, targetDir);
             }
           }
-        } catch (err) {
+        } catch (err: unknown) {
           console.warn('Failed to resolve target directory for OCR tab:', err);
         }
       }
@@ -1094,16 +1300,16 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
         try {
           finalFilePath = await window.electronAPI.getAvailablePath(targetDir, desiredTitle);
           finalTitle = getBasename(finalFilePath);
-        } catch (e) {
-          console.warn('Failed to resolve available path for OCR document:', e);
+        } catch (err: unknown) {
+          console.warn('Failed to resolve available path for OCR document:', err);
         }
       }
 
       if (finalFilePath && window.electronAPI?.writeFile) {
         try {
           await window.electronAPI.writeFile(finalFilePath, markdown, 'initial');
-        } catch (e) {
-          console.error('Failed to save OCR file to disk:', e);
+        } catch (err: unknown) {
+          console.error('Failed to save OCR file to disk:', err);
         }
       }
 
@@ -1140,7 +1346,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
     try {
       const diskContent = await api.readFile(targetPath);
       if (wasModified && api.historyRecordPreRestore) {
-        await api.historyRecordPreRestore(targetPath, currentContent).catch((err) => {
+        await api.historyRecordPreRestore(targetPath, currentContent).catch((err: unknown) => {
           console.warn('Failed to save pre-restore snapshot before external reload:', err);
         });
       }
@@ -1161,8 +1367,9 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
       setExternalDiffResult(null);
       pushToast('info', t('watcher.reloadedToast', { fileName: targetTitle }));
       void refreshHistoryStatsRef.current?.();
-    } catch (err: any) {
-      pushToast('error', t('watcher.reloadError', { error: err?.message || String(err) }));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      pushToast('error', t('watcher.reloadError', { error: msg }));
     } finally {
       setExternalBannerBusy(false);
     }
@@ -1201,10 +1408,11 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
       const diff = await api.diffStrings(diskContent, targetContent);
       if (isStale()) return;
       setExternalDiffResult(diff);
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (isStale()) return;
       setExternalDiffOpen(false);
-      pushToast('error', t('watcher.diffError', { error: err?.message || String(err) }));
+      const msg = err instanceof Error ? err.message : String(err);
+      pushToast('error', t('watcher.diffError', { error: msg }));
     } finally {
       if (!isStale()) {
         setExternalDiffLoading(false);
@@ -1217,7 +1425,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
     if (!api) return;
 
     if (event.treeDirty && latestHandlersRef.current.rootFolderPath) {
-      latestHandlersRef.current.handleRefreshTree().catch((err) => {
+      latestHandlersRef.current.handleRefreshTree().catch((err: unknown) => {
         console.warn('Failed to refresh file tree after external change:', err);
       });
     }
@@ -1253,7 +1461,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
               };
             }));
             clearExternalConflict(tab.id);
-          } catch (err) {
+          } catch (err: unknown) {
             console.warn('Failed to silently live-reload clean tab:', tab.filePath, err);
           }
         } else {
@@ -1284,9 +1492,9 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
         try {
           const content = await api.readFile(droppedPath);
           openFileInTab(droppedPath, name, content);
-          void api.recentsAdd?.('file', droppedPath).catch(err => console.warn('Failed to record recent file:', err));
-        } catch (e) {
-          console.warn('Failed to open file:', droppedPath, e);
+          void api.recentsAdd?.('file', droppedPath).catch((err: unknown) => console.warn('Failed to record recent file:', err));
+        } catch (err: unknown) {
+          console.warn('Failed to open file:', droppedPath, err);
         }
         continue;
       }
@@ -1306,7 +1514,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
         try {
           const content = await file.text();
           openFileInTab(file.name, file.name, content);
-        } catch (err) {
+        } catch (err: unknown) {
           console.warn('Failed to open file:', file.name, err);
         }
       }
@@ -1356,7 +1564,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
       }
     };
     syncPendingOpenedFiles()
-      .catch((err) => console.warn('Failed to consume pending opened files:', err));
+      .catch((err: unknown) => console.warn('Failed to consume pending opened files:', err));
     return () => { cancelled = true; };
   }, [sessionHydrated]);
 
@@ -1372,7 +1580,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
     const api = getOpenMDAPI();
     if (!api?.watcherSetTargets) return;
     const paths = openFilePathsKey ? openFilePathsKey.split('\0') : [];
-    api.watcherSetTargets(rootFolderPath ?? null, paths).catch((err) => {
+    api.watcherSetTargets(rootFolderPath ?? null, paths).catch((err: unknown) => {
       console.warn('Failed to update file watcher targets:', err);
     });
   }, [rootFolderPath, openFilePathsKey]);
@@ -1423,6 +1631,7 @@ export function useTabs(options: UseTabsOptions): UseTabsReturn {
     clearExternalConflict,
     handleContentChange,
     handleNewFile,
+    handleOpenWelcomeGuide,
     openFileInTab,
     handleOpenFile,
     openExternalPaths,

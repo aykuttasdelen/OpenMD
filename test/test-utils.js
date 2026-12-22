@@ -51,6 +51,9 @@ import {
 import {
   computeLivePreviewDecorations
 } from '../src/utils/livePreviewUtils.ts';
+import {
+  DEFAULT_WELCOME_MARKDOWN
+} from '../src/utils/defaultDocument.ts';
 
 console.log('--- Testing Markdown Utilities ---');
 
@@ -3845,6 +3848,297 @@ export const example = true
   );
 
   console.log('✓ Phase 3 Task 5 gate (zero-bloat deps, structural guards, README docs) passed');
+}
+
+// Track 1 Acceptance & Regression Tests: R1 (TitleBar drag), R2 (Startup Hydration & Welcome Guide), Track 1 R5 Cleanup
+{
+  const titleBarSource = await fs.readFile(path.resolve('src/components/TitleBar.tsx'), 'utf-8');
+
+  // 1. R1 (TitleBar.tsx): native data-tauri-drag-region without React onDoubleClick maximize bounce
+  const headerTagMatch = titleBarSource.match(/<header\b[^>]*>/);
+  assert(headerTagMatch, 'TitleBar.tsx must render a <header> element');
+  const headerTag = headerTagMatch[0];
+  assert(headerTag.includes('className="titlebar"'), 'TitleBar.tsx <header> must have className="titlebar"');
+  assert(headerTag.includes('data-tauri-drag-region'), 'TitleBar.tsx <header> must keep data-tauri-drag-region');
+  assert(!/\bonDoubleClick\b/.test(headerTag), 'TitleBar.tsx <header> must NOT attach onDoubleClick');
+  assert(!/\bhandleDoubleClick\b/.test(titleBarSource), 'TitleBar.tsx must NOT define or reference handleDoubleClick');
+  assert(!/\btoggleMaximize\b/.test(titleBarSource), 'TitleBar.tsx must NOT invoke toggleMaximize');
+
+  // 2. R2 (useTabs.ts): empty initial state in Tauri, synchronous dirtyBeforeHydrationRef guards, handleOpenWelcomeGuide
+  assert(
+    /useState<Tab\[\]>\(\(\)\s*=>\s*\{[\s\S]*?if\s*\(!isTauri\(\)\)\s*\{[\s\S]*?return\s*\[createWelcomeTab\(\)\];[\s\S]*?\}\s*return\s*\[\];\s*\}\);/.test(useTabsSource),
+    'useTabs.ts must initialize tabs as [] when isTauri() is true'
+  );
+  assert(
+    /useState<string>\(\(\)\s*=>\s*\{[\s\S]*?if\s*\(!isTauri\(\)\)\s*\{[\s\S]*?return\s+tabs\[0\]\?\.id\s*\|\|\s*'tab-welcome';[\s\S]*?\}\s*return\s*'';\s*\}\);/.test(useTabsSource),
+    'useTabs.ts must initialize activeTabId as empty string when isTauri() is true'
+  );
+  assert(
+    /sessionHydratedRef\s*=\s*useRef<boolean>\(!isTauri\(\)\)/.test(useTabsSource) &&
+      /\[sessionHydrated,\s*setSessionHydrated\]\s*=\s*useState<boolean>\(\(\)\s*=>\s*!isTauri\(\)\)/.test(useTabsSource),
+    'useTabs.ts must initialize sessionHydrated and sessionHydratedRef as false when isTauri() is true'
+  );
+
+  for (const fnName of [
+    'handleContentChange',
+    'handleNewFile',
+    'handleOpenWelcomeGuide',
+    'openFileInTab',
+    'handleOCRComplete',
+  ]) {
+    const fnRegex = new RegExp(
+      `const ${fnName} = useCallback\\([\\s\\S]{0,300}?if\\s*\\(!sessionHydratedRef\\.current\\)\\s*dirtyBeforeHydrationRef\\.current\\s*=\\s*true;`
+    );
+    assert(
+      fnRegex.test(useTabsSource),
+      `useTabs.ts ${fnName} must set dirtyBeforeHydrationRef.current = true synchronously when unhydrated`
+    );
+  }
+  assert(
+    /interface UseTabsReturn[\s\S]*?\bhandleOpenWelcomeGuide:\s*\(\)\s*=>\s*void;/.test(useTabsSource) &&
+      /return\s*\{[\s\S]*?\bhandleOpenWelcomeGuide\b[\s\S]*?\};/.test(useTabsSource),
+    'useTabs.ts must export handleOpenWelcomeGuide in UseTabsReturn and hook return object'
+  );
+
+  // 3. R2 (App.tsx + index.css): .session-hydrating-placeholder while !tabState.sessionHydrated before mounting Editor/Preview
+  const splitMatch = appSource.match(/<div\s+ref=\{splitPaneRef\}[\s\S]*?<\/div>\s*\n\s*<StatusBar/);
+  assert(splitMatch, 'Could not locate splitPaneRef container before StatusBar in App.tsx');
+  const splitBlock = splitMatch[0];
+  assert(
+    /\{!tabState\.sessionHydrated\s*\?\s*\(\s*<div\s+className="session-hydrating-placeholder"[\s\S]*?\)\s*:\s*\([\s\S]*?<Editor\b[\s\S]*?<Preview\b/.test(splitBlock),
+    'App.tsx must render .session-hydrating-placeholder when !tabState.sessionHydrated before mounting <Editor> / <Preview>'
+  );
+  assert(
+    indexCssContent.includes('.session-hydrating-placeholder'),
+    'src/index.css must define .session-hydrating-placeholder'
+  );
+
+  // 4. R2 (defaultDocument.ts): updated Welcome Guide features
+  const requiredWelcomeFeatures = [
+    { label: 'Welcome heading', pattern: /^# Hoş Geldiniz!/m },
+    { label: 'Cmd + 4 Live Preview', pattern: /Cmd\s*\+\s*4[\s\S]*Canlı Önizleme/i },
+    { label: 'Zen Mode / Odak Modu', pattern: /Odak Modu[\s\S]*Cmd\s*\+\s*Alt\s*\+\s*Z|Zen[\s\S]*Cmd\s*\+\s*Alt\s*\+\s*Z/i },
+    { label: 'Table Formatting / Tablo', pattern: /Tablo[\s\S]*Cmd\s*\+\s*Alt\s*\+\s*T/i },
+    { label: 'OCR (Clipboard / Image / PDF)', pattern: /OCR[\s\S]*Cmd\s*\+\s*Alt\s*\+\s*V[\s\S]*Cmd\s*\+\s*Alt\s*\+\s*I/i },
+    { label: 'Version History / Sürüm Geçmişi', pattern: /Sürüm Geçmişi[\s\S]*Cmd\s*\+\s*Shift\s*\+\s*H/i },
+  ];
+  for (const { label, pattern } of requiredWelcomeFeatures) {
+    assert(pattern.test(DEFAULT_WELCOME_MARKDOWN), `defaultDocument.ts must document ${label}`);
+  }
+
+  // 5. R2 (useAppCommands.tsx + translations.ts + App.tsx): cmd-open-welcome & i18n keys
+  assert(
+    /id:\s*'cmd-open-welcome'[\s\S]*?title:\s*t\('command\.openWelcomeGuide'\)[\s\S]*?action:\s*handleOpenWelcomeGuide/.test(useAppCommandsSource),
+    'useAppCommands.tsx must register cmd-open-welcome wired to t(\'command.openWelcomeGuide\') and handleOpenWelcomeGuide'
+  );
+  assert(
+    appSource.includes('handleOpenWelcomeGuide: tabState.handleOpenWelcomeGuide'),
+    'App.tsx must pass tabState.handleOpenWelcomeGuide to useAppCommands'
+  );
+  assert.strictEqual(
+    translations.tr['command.openWelcomeGuide'],
+    'Hoş Geldiniz Kılavuzunu Aç',
+    'translations.tr["command.openWelcomeGuide"] must be "Hoş Geldiniz Kılavuzunu Aç"'
+  );
+  assert(
+    translations.en['command.openWelcomeGuide']?.length > 0,
+    'translations.en["command.openWelcomeGuide"] must be non-empty'
+  );
+  assert.strictEqual(
+    translations.tr['settings.aboutOpenWelcome'],
+    'Hoş Geldiniz Kılavuzunu Aç',
+    'translations.tr["settings.aboutOpenWelcome"] must be "Hoş Geldiniz Kılavuzunu Aç"'
+  );
+  assert(
+    translations.en['settings.aboutOpenWelcome']?.length > 0,
+    'translations.en["settings.aboutOpenWelcome"] must be non-empty'
+  );
+
+  // 6. Track 1 R5 Cleanup (TitleBar.tsx, useTabs.ts, App.tsx): zero inline styles & typed catch (err: unknown)
+  const track1R5Targets = [
+    { name: 'src/components/TitleBar.tsx', source: titleBarSource },
+    { name: 'src/hooks/useTabs.ts', source: useTabsSource },
+    { name: 'src/App.tsx', source: appSource },
+  ];
+  for (const { name, source } of track1R5Targets) {
+    assert(
+      !/\bstyle\s*=/.test(source),
+      `${name} must contain zero inline style= / style={{ attributes`
+    );
+
+    const tryCatchMatches = Array.from(source.matchAll(/(?<!\.)\bcatch\b\s*(?:\(([^)]*)\))?\s*\{/g));
+    for (const m of tryCatchMatches) {
+      const param = (m[1] ?? '').trim();
+      assert(
+        /^[A-Za-z_$][\w$]*\s*:\s*unknown$/.test(param),
+        `${name} has untyped or non-unknown catch clause: "${m[0].trim()}"`
+      );
+    }
+
+    const promiseCatchMatches = Array.from(source.matchAll(/\.catch\s*\(/g));
+    for (const m of promiseCatchMatches) {
+      const snippet = source.slice(m.index, m.index + 80);
+      assert(
+        /^\.catch\s*\(\s*\(\s*[A-Za-z_$][\w$]*\s*:\s*unknown\s*\)\s*=>/.test(snippet),
+        `${name} has untyped .catch() handler near: "${snippet.replace(/\s+/g, ' ')}"`
+      );
+    }
+  }
+
+  console.log('✓ Track 1 acceptance & regression tests (R1, R2, Track 1 R5) passed');
+}
+
+// Track 3 Acceptance & Regression Tests: R3 (DESIGN.md & Settings UI), R2-Settings, R4 (App Icons), R5 (All 4 Target Files)
+{
+  const titleBarSource = await fs.readFile(path.resolve('src/components/TitleBar.tsx'), 'utf-8');
+  const designMdPath = path.resolve('DESIGN.md');
+  const designMdSource = await fs.readFile(designMdPath, 'utf-8');
+
+  // 1. R3 (DESIGN.md, SettingsModal.tsx, src/index.css)
+  for (const heading of [
+    '## Overview',
+    '## Colors',
+    '## Typography',
+    '## Layout & Spacing',
+    '## Components',
+    "## Do's and Don'ts",
+  ]) {
+    assert(designMdSource.includes(heading), `DESIGN.md must contain "${heading}" section`);
+  }
+
+  for (const cls of ['settings-sidebar', 'settings-nav-item', 'settings-card', 'settings-row']) {
+    assert(settingsSource.includes(cls), `SettingsModal.tsx must use "${cls}" class`);
+    assert(indexCssContent.includes(`.${cls}`), `src/index.css must style ".${cls}"`);
+  }
+
+  for (const tabCheck of [
+    "activeTab === 'general'",
+    "activeTab === 'files'",
+    "activeTab === 'editor'",
+    "activeTab === 'about'",
+    "t('settings.tabGeneral')",
+    "t('settings.tabFiles')",
+    "t('settings.tabEditor')",
+    "t('settings.tabAbout')",
+  ]) {
+    assert(settingsSource.includes(tabCheck), `SettingsModal.tsx must preserve ${tabCheck}`);
+  }
+  assert(
+    settingsSource.includes('Monitor') && settingsSource.includes("onThemeChange('auto')"),
+    'SettingsModal.tsx must preserve Monitor icon and auto theme option'
+  );
+  assert(
+    indexCssContent.includes('.settings-tab-btn') && indexCssContent.includes('.settings-tab-btn.active'),
+    'src/index.css must preserve .settings-tab-btn rules used by HistoryModal.tsx'
+  );
+
+  // 2. R2-Settings (SettingsModal.tsx & App.tsx): Open Welcome Guide action
+  assert(
+    /\bonOpenWelcomeGuide\?:\s*\(\)\s*=>\s*void;/.test(settingsSource) &&
+      /onOpenWelcomeGuide\(\);\s*onClose\(\);/.test(settingsSource) &&
+      settingsSource.includes("t('settings.aboutOpenWelcome')"),
+    'SettingsModal.tsx must accept onOpenWelcomeGuide and render settings.aboutOpenWelcome button'
+  );
+  assert(
+    /<SettingsModal[\s\S]*?onOpenWelcomeGuide=\{tabState\.handleOpenWelcomeGuide\}/.test(appSource),
+    'App.tsx must pass onOpenWelcomeGuide={tabState.handleOpenWelcomeGuide} to <SettingsModal>'
+  );
+
+  // 3. R4 (src-tauri/icons/ & SettingsModal.tsx): generated app icons & About logo
+  const requiredIconFiles = [
+    'icon.png',
+    '32x32.png',
+    '128x128.png',
+    '128x128@2x.png',
+    'icon.icns',
+    'icon.ico',
+  ];
+  for (const iconFile of requiredIconFiles) {
+    const iconStat = await fs.stat(path.resolve('src-tauri/icons', iconFile));
+    assert(iconStat.size > 0, `src-tauri/icons/${iconFile} must exist and be non-empty`);
+    if (iconFile === '128x128@2x.png') {
+      assert(
+        iconStat.size > 4096,
+        `src-tauri/icons/128x128@2x.png must be > 4096 bytes for external asset emission (got ${iconStat.size})`
+      );
+    }
+  }
+  assert(
+    /import\s+openmdLogoUrl\s+from\s+['"]\.\.\/\.\.\/src-tauri\/icons\/128x128@2x\.png['"]/.test(settingsSource) &&
+      /<img[^>]*\bsrc=\{openmdLogoUrl\}/.test(settingsSource),
+    'SettingsModal.tsx must import src-tauri/icons/128x128@2x.png and render it in the About section'
+  );
+
+  // 4. R5 (All 4 target files): zero inline styles & typed catch (err: unknown)
+  const r5Targets = [
+    { name: 'src/components/SettingsModal.tsx', source: settingsSource },
+    { name: 'src/components/TitleBar.tsx', source: titleBarSource },
+    { name: 'src/hooks/useTabs.ts', source: useTabsSource },
+    { name: 'src/App.tsx', source: appSource },
+  ];
+  for (const { name, source } of r5Targets) {
+    assert(
+      !/\bstyle\s*=/.test(source),
+      `${name} must contain zero inline style= / style={{ attributes`
+    );
+
+    const tryCatchMatches = Array.from(source.matchAll(/(?<!\.)\bcatch\b\s*(?:\(([^)]*)\))?\s*\{/g));
+    for (const m of tryCatchMatches) {
+      const param = (m[1] ?? '').trim();
+      assert(
+        /^[A-Za-z_$][\w$]*\s*:\s*unknown$/.test(param),
+        `${name} has untyped or non-unknown catch clause: "${m[0].trim()}"`
+      );
+    }
+
+    const promiseCatchMatches = Array.from(source.matchAll(/\.catch\s*\(/g));
+    for (const m of promiseCatchMatches) {
+      const snippet = source.slice(m.index, m.index + 80);
+      assert(
+        /^\.catch\s*\(\s*\(\s*[A-Za-z_$][\w$]*\s*:\s*unknown\s*\)\s*=>/.test(snippet),
+        `${name} has untyped .catch() handler near: "${snippet.replace(/\s+/g, ' ')}"`
+      );
+    }
+  }
+
+  console.log('✓ Track 3 acceptance & regression tests (R3, R2-Settings, R4, R5) passed');
+}
+
+// First-launch Welcome File & one-time flag contract tests
+{
+  const useTabsSource = await fs.readFile(path.resolve('src/hooks/useTabs.ts'), 'utf-8');
+  assert(
+    useTabsSource.includes("const PREF_WELCOME_GUIDE_SHOWN = 'welcome_guide_shown_v1';"),
+    'useTabs.ts must define PREF_WELCOME_GUIDE_SHOWN = welcome_guide_shown_v1'
+  );
+  assert(
+    useTabsSource.includes("WELCOME_SHOWN: 'openmd-welcome-guide-shown-v1'"),
+    'useTabs.ts must define STORAGE_KEYS.WELCOME_SHOWN = openmd-welcome-guide-shown-v1'
+  );
+  assert(
+    /createDirectory\s*\(\s*docsDir\s*,\s*'OpenMD'\s*\)/.test(useTabsSource),
+    'useTabs.ts must create Documents/OpenMD folder for the first-launch welcome guide'
+  );
+  const helperIdx = useTabsSource.indexOf('async function createFirstLaunchWelcomeTab');
+  assert(helperIdx !== -1, 'useTabs.ts must define createFirstLaunchWelcomeTab helper');
+  const helperEndIdx = useTabsSource.indexOf('\nfunction parseStoredTabs', helperIdx);
+  const helperSlice = useTabsSource.slice(helperIdx, helperEndIdx !== -1 ? helperEndIdx : helperIdx + 2400);
+  const readIdx = helperSlice.indexOf('api.readFile(welcomePath)');
+  const writeIdx = helperSlice.indexOf('api.writeFile(welcomePath');
+  assert(
+    readIdx !== -1 && writeIdx !== -1 && readIdx < writeIdx,
+    'createFirstLaunchWelcomeTab must check api.readFile(welcomePath) before api.writeFile to avoid overwriting user edits'
+  );
+  assert(
+    /return\s+createWelcomeTab\(\);/.test(helperSlice),
+    'createFirstLaunchWelcomeTab must fall back to in-memory createWelcomeTab() on disk/permission errors'
+  );
+  assert(
+    /const welcomeAlreadyShown\s*=\s*prefs\[PREF_WELCOME_GUIDE_SHOWN\]\s*===\s*'true'\s*\|\|\s*wasWelcomeShownLocally\(\);/.test(useTabsSource) &&
+      /openFirstLaunchOrBlankTab[\s\S]*?createFirstLaunchWelcomeTab[\s\S]*?createEmptyFallbackTab\(\)/.test(useTabsSource),
+    'useTabs.ts must open first-launch file only when welcomeAlreadyShown is false and open blank untitled tab afterwards'
+  );
+  console.log('✓ First-launch welcome file & one-time flag contract tests passed');
 }
 
 console.log('\nAll automated tests passed successfully! 🎉');

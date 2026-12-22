@@ -210,6 +210,37 @@ async fn toggle_maximize(window: tauri::Window) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn apply_macos_dock_icon() {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+
+    const ICON_BYTES: &[u8] = include_bytes!("../icons/128x128@2x.png");
+    unsafe {
+        let ns_data: *mut AnyObject = msg_send![
+            class!(NSData),
+            dataWithBytes: ICON_BYTES.as_ptr(),
+            length: ICON_BYTES.len()
+        ];
+        if ns_data.is_null() {
+            return;
+        }
+        let alloc: *mut AnyObject = msg_send![class!(NSImage), alloc];
+        if alloc.is_null() {
+            return;
+        }
+        let ns_image: *mut AnyObject = msg_send![alloc, initWithData: ns_data];
+        if ns_image.is_null() {
+            return;
+        }
+        let ns_app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if !ns_app.is_null() {
+            let _: () = msg_send![ns_app, setApplicationIconImage: ns_image];
+        }
+        let _: () = msg_send![ns_image, release];
+    }
+}
+
 #[tauri::command]
 fn set_window_theme(
     app: tauri::AppHandle,
@@ -305,6 +336,9 @@ pub fn run() {
             });
         })
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            apply_macos_dock_icon();
+
             let handle = app.handle();
             let log_file_path = resolve_log_dir(handle)
                 .and_then(logging::init_logger)
