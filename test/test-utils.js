@@ -3724,6 +3724,119 @@ export const example = true
   console.log('✓ Phase 3 Task 4 Image & Clipboard OCR source-contract tests passed');
 }
 
+// Phase 3 Task 5 Gate: Zero-Bloat Dependencies, Structural Guards & Phase 3 README Documentation
+{
+  const pkgJson = JSON.parse(await fs.readFile(path.resolve('package.json'), 'utf-8'));
+  assert.deepStrictEqual(
+    Object.keys(pkgJson.dependencies || {}).sort(),
+    [
+      '@codemirror/autocomplete',
+      '@codemirror/commands',
+      '@codemirror/lang-markdown',
+      '@codemirror/language',
+      '@codemirror/language-data',
+      '@codemirror/search',
+      '@codemirror/state',
+      '@codemirror/theme-one-dark',
+      '@codemirror/view',
+      '@tauri-apps/api',
+      '@tauri-apps/plugin-opener',
+      'highlight.js',
+      'katex',
+      'lucide-react',
+      'mermaid',
+      'react',
+      'react-dom',
+      'react-markdown',
+      'rehype-highlight',
+      'rehype-katex',
+      'remark-gfm',
+      'remark-math'
+    ].sort(),
+    'package.json dependencies must remain free of new Phase 3 dependencies'
+  );
+  assert.deepStrictEqual(
+    Object.keys(pkgJson.devDependencies || {}).sort(),
+    [
+      '@tauri-apps/cli',
+      '@types/katex',
+      '@types/node',
+      '@types/react',
+      '@types/react-dom',
+      '@vitejs/plugin-react',
+      'typescript',
+      'vite'
+    ].sort(),
+    'package.json devDependencies must remain free of new Phase 3 devDependencies'
+  );
+
+  const cargoTomlSource = await fs.readFile(path.resolve('src-tauri/Cargo.toml'), 'utf-8');
+  const parseCargoSectionCrates = (toml, sectionHeader) => {
+    const lines = toml.split(/\r?\n/);
+    const crates = [];
+    let inSection = false;
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      if (line.startsWith('[')) {
+        inSection = line === sectionHeader;
+        continue;
+      }
+      if (inSection) {
+        const match = line.match(/^([a-zA-Z0-9_-]+)\s*=/);
+        if (match) crates.push(match[1]);
+      }
+    }
+    return crates.sort();
+  };
+
+  assert.deepStrictEqual(
+    parseCargoSectionCrates(cargoTomlSource, '[dependencies]'),
+    [
+      'base64',
+      'flate2',
+      'ignore',
+      'notify',
+      'percent-encoding',
+      'regex',
+      'rfd',
+      'rusqlite',
+      'serde',
+      'serde_json',
+      'similar',
+      'sha2',
+      'tauri',
+      'tauri-plugin-opener',
+      'tokio',
+      'trash'
+    ].sort(),
+    'src-tauri/Cargo.toml [dependencies] must remain free of new Phase 3 crates'
+  );
+  assert.deepStrictEqual(
+    parseCargoSectionCrates(cargoTomlSource, "[target.'cfg(target_os = \"macos\")'.dependencies]"),
+    ['objc2', 'objc2-app-kit'],
+    'src-tauri/Cargo.toml macOS dependencies must remain free of new Phase 3 crates'
+  );
+
+  const appLineCount = appSource.split(/\r?\n/).length;
+  assert(appLineCount < 650, `src/App.tsx must remain < 650 lines (and < 700), found ${appLineCount}`);
+
+  assert(readmeSource.includes('| `Cmd + 4` |'), 'README.md must document Cmd + 4 in shortcuts table');
+  assert(readmeSource.includes('Live Preview'), 'README.md must document Live Preview');
+  assert(readmeSource.includes('| `Cmd + Alt + V` |'), 'README.md must document Cmd + Alt + V in shortcuts table');
+  assert(
+    readmeSource.includes('Clipboard') && readmeSource.includes('NSPasteboard'),
+    'README.md must document Clipboard OCR via NSPasteboard'
+  );
+  assert(readmeSource.includes('| `Cmd + Alt + I` |'), 'README.md must document Cmd + Alt + I in shortcuts table');
+  assert(
+    readmeSource.includes('.heic') && readmeSource.includes('25 MiB') && readmeSource.includes('EXIF'),
+    'README.md must document Image OCR supported formats (.heic), 25 MiB limit, and EXIF orientation support'
+  );
+
+  console.log('✓ Phase 3 Task 5 gate (zero-bloat deps, structural guards, README docs) passed');
+}
+
 console.log('\nAll automated tests passed successfully! 🎉');
 
 

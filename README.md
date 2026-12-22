@@ -76,6 +76,7 @@ OpenMD adopts a **Web-Native Hybrid Architecture**:
 
 ### ✍️ Next-Gen Markdown & MDX Editing
 * **CodeMirror 6 Editor:** Fast syntax highlighting, auto-closing brackets, bracket matching, line numbers, header/block code folding, smart list & task continuation, GFM table formatting (`Cmd + Alt + T`), and multi-cursor support.
+* **Live Preview (`Cmd + 4`):** Distraction-free inline Markdown rendering powered by lightweight CodeMirror 6 `Decoration.mark` / `Decoration.replace` overlays (no block widgets) — keeping Turkish IME composition and undo/redo history completely intact.
 * **Incremental Block Preview & Bidirectional Scroll Sync:** Block-level memoized preview rendering with `data-line` anchors for smooth, two-way synchronized scrolling between editor and preview.
 * **Focus, Zen & Typewriter Modes:** Distraction-free Zen mode (`Cmd + Alt + Z`, `Escape` to exit), active-line Typewriter centering, customizable typography (reading width, Sans/Serif/Mono font stacks, line height), and live `auto` macOS system theme switching.
 * **KaTeX Mathematics:** Real-time formula preview for both inline (`$E = mc^2$`) and block (`$$\int_{0}^{\infty} e^{-x^2} dx$$`) syntax.
@@ -112,6 +113,8 @@ OpenMD adopts a **Web-Native Hybrid Architecture**:
 * **Smart Markdown Formatting:** Intelligently analyzes typography bounding boxes and layout geometry to infer `# Heading 1`, `## Heading 2`, lists (`- `, `1. `), and structured paragraphs.
 * **33 Supported Languages:** High-accuracy recognition for Turkish (`tr-TR`), English (`en-US`), German (`de-DE`), French (`fr-FR`), and more.
 * **Drag-and-Drop & File Explorer Integration:** Drop any `.pdf` directly into OpenMD, select custom page ranges (e.g. `1-5, 8`), choose destination (new tab or append), and monitor progress via a live status bar.
+* **OCR from Clipboard (`Cmd + Alt + V`):** Instantly extract text from any image on the macOS clipboard via Apple Vision & `NSPasteboard` and insert it at your cursor (leaving `Cmd + Shift + V` untouched).
+* **OCR from Image File (`Cmd + Alt + I`):** Run EXIF-orientation aware Apple Vision OCR on `.png`, `.jpg`, `.jpeg`, `.webp`, `.tiff`, `.heic`, `.bmp`, and `.gif` files (up to `25 MiB`).
 
 ---
 
@@ -134,7 +137,10 @@ OpenMD adopts a **Web-Native Hybrid Architecture**:
 | `Cmd + I` | Italic Formatting (`*text*`) |
 | `Cmd + K` | Insert Hyperlink |
 | `Cmd + Alt + T` | Format GFM Table |
+| `Cmd + 4` | Live Preview (Lightweight Inline CM6 Decorations) |
 | `Cmd + Alt + Z` | Focus / Zen Mode (`Escape` to exit) |
+| `Cmd + Alt + V` | OCR from Clipboard (macOS Apple Vision via `NSPasteboard`) |
+| `Cmd + Alt + I` | OCR from Image File (`.png`, `.jpg`, `.jpeg`, `.webp`, `.tiff`, `.heic`, `.bmp`, `.gif`) |
 | `Cmd + Alt + C` | Copy as Rich Text (`text/html` + `text/plain`) |
 | `Cmd + E` | Export Document (HTML / PDF) |
 | `Cmd + ,` | Settings |
