@@ -2936,6 +2936,130 @@ export const example = true
   console.log('✓ Phase 2 Task 6 native PDF exporter i18n & source contract tests passed');
 }
 
+// Test 44: Phase 2 Gate - Zero-Bloat Dependencies, Structural Guards & README Documentation
+{
+  const pkgJson = JSON.parse(await fs.readFile(path.resolve('package.json'), 'utf-8'));
+  const allDepNames = [
+    ...Object.keys(pkgJson.dependencies || {}),
+    ...Object.keys(pkgJson.devDependencies || {})
+  ];
+  const forbiddenPhase2Deps = ['js-yaml', '@mdx-js/mdx', 'fuse.js', 'prosemirror', 'tip-tap', '@tiptap/core'];
+  for (const dep of forbiddenPhase2Deps) {
+    assert(!allDepNames.includes(dep), `package.json must NOT add forbidden dependency "${dep}"`);
+  }
+
+  const expectedPhase1Deps = [
+    '@codemirror/autocomplete',
+    '@codemirror/commands',
+    '@codemirror/lang-markdown',
+    '@codemirror/language',
+    '@codemirror/language-data',
+    '@codemirror/search',
+    '@codemirror/state',
+    '@codemirror/theme-one-dark',
+    '@codemirror/view',
+    '@tauri-apps/api',
+    '@tauri-apps/plugin-opener',
+    'highlight.js',
+    'katex',
+    'lucide-react',
+    'mermaid',
+    'react',
+    'react-dom',
+    'react-markdown',
+    'rehype-highlight',
+    'rehype-katex',
+    'remark-gfm',
+    'remark-math'
+  ].sort();
+  assert.deepStrictEqual(
+    Object.keys(pkgJson.dependencies || {}).sort(),
+    expectedPhase1Deps,
+    'package.json dependencies must remain identical to Phase 1 (zero new npm dependencies)'
+  );
+
+  const expectedPhase1DevDeps = [
+    '@tauri-apps/cli',
+    '@types/katex',
+    '@types/node',
+    '@types/react',
+    '@types/react-dom',
+    '@vitejs/plugin-react',
+    'typescript',
+    'vite'
+  ].sort();
+  assert.deepStrictEqual(
+    Object.keys(pkgJson.devDependencies || {}).sort(),
+    expectedPhase1DevDeps,
+    'package.json devDependencies must remain identical to Phase 1 (zero new npm devDependencies)'
+  );
+
+  const cargoTomlSource = await fs.readFile(path.resolve('src-tauri/Cargo.toml'), 'utf-8');
+  const parseCargoSectionCrates = (toml, sectionHeader) => {
+    const lines = toml.split(/\r?\n/);
+    const crates = [];
+    let inSection = false;
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      if (line.startsWith('[')) {
+        inSection = line === sectionHeader;
+        continue;
+      }
+      if (inSection) {
+        const match = line.match(/^([a-zA-Z0-9_-]+)\s*=/);
+        if (match) crates.push(match[1]);
+      }
+    }
+    return crates.sort();
+  };
+
+  assert.deepStrictEqual(
+    parseCargoSectionCrates(cargoTomlSource, '[dependencies]'),
+    [
+      'base64',
+      'flate2',
+      'ignore',
+      'notify',
+      'percent-encoding',
+      'regex',
+      'rfd',
+      'rusqlite',
+      'serde',
+      'serde_json',
+      'similar',
+      'sha2',
+      'tauri',
+      'tauri-plugin-opener',
+      'tokio',
+      'trash'
+    ].sort(),
+    'src-tauri/Cargo.toml [dependencies] must remain identical to Phase 1'
+  );
+  assert.deepStrictEqual(
+    parseCargoSectionCrates(cargoTomlSource, "[target.'cfg(target_os = \"macos\")'.dependencies]"),
+    ['objc2', 'objc2-app-kit'],
+    'src-tauri/Cargo.toml macOS target dependencies must remain identical to Phase 1'
+  );
+
+  assert(
+    appSource.split(/\r?\n/).length < 700,
+    `src/App.tsx must remain strictly < 700 lines, found ${appSource.split(/\r?\n/).length}`
+  );
+
+  assert(readmeSource.includes('| `Cmd + Alt + T` |'), 'README.md must document Cmd + Alt + T');
+  assert(readmeSource.includes('| `Cmd + Alt + Z` |'), 'README.md must document Cmd + Alt + Z');
+  assert(readmeSource.includes('| `Cmd + Alt + C` |'), 'README.md must document Cmd + Alt + C');
+  assert(readmeSource.includes('data-line'), 'README.md must mention bidirectional data-line scroll sync');
+  assert(readmeSource.includes('Typewriter'), 'README.md must mention Typewriter mode');
+  assert(
+    readmeSource.includes('Clean') && readmeSource.includes('Academic') && readmeSource.includes('Modern'),
+    'README.md must document Clean / Academic / Modern PDF templates'
+  );
+
+  console.log('✓ Phase 2 Task 7 gate (zero-bloat deps, structural guards, README docs) passed');
+}
+
 console.log('\nAll automated tests passed successfully! 🎉');
 
 

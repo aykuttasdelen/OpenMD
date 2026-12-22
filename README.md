@@ -75,7 +75,9 @@ OpenMD adopts a **Web-Native Hybrid Architecture**:
 ## ✨ Key Features
 
 ### ✍️ Next-Gen Markdown & MDX Editing
-* **CodeMirror 6 Editor:** Fast syntax highlighting, bracket matching, line numbers, code folding, and multi-cursor support.
+* **CodeMirror 6 Editor:** Fast syntax highlighting, auto-closing brackets, bracket matching, line numbers, header/block code folding, smart list & task continuation, GFM table formatting (`Cmd + Alt + T`), and multi-cursor support.
+* **Incremental Block Preview & Bidirectional Scroll Sync:** Block-level memoized preview rendering with `data-line` anchors for smooth, two-way synchronized scrolling between editor and preview.
+* **Focus, Zen & Typewriter Modes:** Distraction-free Zen mode (`Cmd + Alt + Z`, `Escape` to exit), active-line Typewriter centering, customizable typography (reading width, Sans/Serif/Mono font stacks, line height), and live `auto` macOS system theme switching.
 * **KaTeX Mathematics:** Real-time formula preview for both inline (`$E = mc^2$`) and block (`$$\int_{0}^{\infty} e^{-x^2} dx$$`) syntax.
 * **Mermaid.js Diagrams:** Full vector rendering for flowcharts, sequence diagrams, Gantt charts, class diagrams, state machines, and mindmaps.
 * **Interactive GFM Checklists:** Click task checkboxes directly in the live preview to instantly toggle `- [ ]` and `- [x]` in the editor source.
@@ -100,8 +102,9 @@ OpenMD adopts a **Web-Native Hybrid Architecture**:
 * Switching language dynamically updates the UI and recreates the native macOS application menu bar in real-time.
 
 ### 📤 Clean Exports
-* **Standalone HTML:** Exports self-contained HTML with embedded styles and highlighted syntax.
-* **Native PDF:** Generates print-ready PDFs using macOS's built-in WebKit printing subsystem.
+* **Copy as Rich Text (`Cmd + Alt + C`):** Copies sanitized `text/html` alongside `text/plain` to the clipboard for clean pasting into Mail, Notes, and rich editors.
+* **Standalone HTML:** Exports self-contained HTML with embedded styles, `@page` pagination rules, and highlighted syntax.
+* **Templated Multi-Page Native PDF:** Generates print-ready PDFs via macOS's native WebKit subsystem (`Clean` / `Academic` / `Modern` templates, `A4` / `Letter` paper size, portrait/landscape orientation, configurable margins) with an automatic print-dialog fallback.
 
 ### 🔍 Native Apple Vision PDF OCR & Text Extraction (0 MB Bloat)
 * **Apple Silicon & Neural Engine Acceleration:** Utilizes macOS built-in `Apple Vision` (`VNRecognizeTextRequest`) and `PDFKit` frameworks with 0 MB extra bundle bloat.
@@ -130,6 +133,9 @@ OpenMD adopts a **Web-Native Hybrid Architecture**:
 | `Cmd + B` | Bold Formatting (`**text**`) |
 | `Cmd + I` | Italic Formatting (`*text*`) |
 | `Cmd + K` | Insert Hyperlink |
+| `Cmd + Alt + T` | Format GFM Table |
+| `Cmd + Alt + Z` | Focus / Zen Mode (`Escape` to exit) |
+| `Cmd + Alt + C` | Copy as Rich Text (`text/html` + `text/plain`) |
 | `Cmd + E` | Export Document (HTML / PDF) |
 | `Cmd + ,` | Settings |
 | `Cmd + \` | Toggle Sidebar Visibility |
