@@ -3455,7 +3455,53 @@ export const example = true
     'Blockquote with task checkbox and inline bold must all be decorated'
   );
 
-  console.log('✓ Phase 3 Task 1 Live Preview inline parser tests passed');
+  // 10. Adversarial O(N) performance stress test & nested unclosed bracket accuracy
+  const adversarialLines = [
+    '[a '.repeat(2500),
+    '*a '.repeat(2500),
+    '**a '.repeat(2500),
+    '_a '.repeat(2500),
+    '~~a '.repeat(2500),
+    '*a '.repeat(500) + '[b '.repeat(500),
+    '[a](b '.repeat(2500),
+    '[ [a](https://example.com) and [ ]'
+  ];
+  const stressStart = performance.now();
+  const stressRes = computeLivePreviewDecorations(adversarialLines, new Set(), false);
+  const stressElapsedMs = performance.now() - stressStart;
+  assertSortedAndNonOverlappingReplaces(stressRes, 'adversarialStress');
+  assert(
+    stressRes.some(
+      (d) =>
+        d.lineNumber === 8 &&
+        d.className === 'cm-lp-link' &&
+        adversarialLines[7].slice(d.from, d.to) === 'a' &&
+        d.href === 'https://example.com'
+    ),
+    'Inner [a](https://example.com) inside unclosed outer [ must still parse accurately'
+  );
+  assert(
+    stressElapsedMs < 200,
+    `Adversarial live-preview stress test took ${stressElapsedMs.toFixed(2)} ms (expected < 200 ms)`
+  );
+
+  // 11. NFD combining mark intraword underscore & backtick fence info-string guard
+  const nfdFenceLines = [
+    'a\u0308_b_c\u0308',
+    '```js `inline`',
+    '**still prose after invalid backtick fence**'
+  ];
+  const nfdFenceRes = computeLivePreviewDecorations(nfdFenceLines, new Set(), false);
+  assert(
+    !nfdFenceRes.some((d) => d.lineNumber === 1),
+    'Intraword underscore with NFD combining marks must NOT be decorated as emphasis'
+  );
+  assert(
+    nfdFenceRes.some((d) => d.lineNumber === 3 && d.className === 'cm-lp-strong'),
+    'Fence with backtick in info string must not enter multi-line code block'
+  );
+
+  console.log(`✓ Phase 3 Task 1 Live Preview inline parser tests passed (stress: ${stressElapsedMs.toFixed(2)} ms)`);
 }
 
 console.log('\nAll automated tests passed successfully! 🎉');
