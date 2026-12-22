@@ -274,6 +274,11 @@ pub fn decode_fallback_base64_image(raw: &str) -> Result<Vec<u8>, String> {
         return Err("Base64 görsel yükü boş.".to_string());
     }
 
+    let max_b64_len = (MAX_IMAGE_OCR_BYTES as usize).div_ceil(3) * 4;
+    if b64_payload.len() > max_b64_len {
+        return Err("Görsel boyutu 25 MiB sınırını aşıyor.".to_string());
+    }
+
     let bytes = BASE64
         .decode(b64_payload)
         .map_err(|e| format!("Geçersiz base64 görsel verisi: {}", e))?;
@@ -380,6 +385,7 @@ async fn run_ocr_binary_with_timeout(
                 let _ = child.kill().await;
                 let _ = child.wait().await;
                 stderr_task.abort();
+                let _ = stderr_task.await;
                 return Err(format!(
                     "Görsel OCR işlemi {} saniye zaman aşımına uğradı.",
                     IMAGE_OCR_TIMEOUT_SECS
@@ -737,6 +743,11 @@ mod tests {
         assert!(decode_fallback_base64_image("").is_err());
         assert!(decode_fallback_base64_image("not!valid!base64").is_err());
         assert!(decode_fallback_base64_image("data:image/png;base64,").is_err());
+
+        let max_b64_len = (MAX_IMAGE_OCR_BYTES as usize).div_ceil(3) * 4;
+        let oversized_err = decode_fallback_base64_image(&"A".repeat(max_b64_len + 4))
+            .expect_err("oversized base64 payload should be rejected");
+        assert_eq!(oversized_err, "Görsel boyutu 25 MiB sınırını aşıyor.");
 
         let tmp_path;
         {
