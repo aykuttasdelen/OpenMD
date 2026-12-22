@@ -142,10 +142,13 @@ pub fn resolve_pdf_exporter_path(app: &AppHandle) -> Result<PathBuf, String> {
         candidates.push(parent.join("native/pdf_exporter"));
     }
 
-    candidates.push(PathBuf::from("native/pdf_exporter"));
-    candidates.push(PathBuf::from("src-tauri/native/pdf_exporter"));
-    candidates.push(PathBuf::from("../src-tauri/native/pdf_exporter"));
-    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("native/pdf_exporter"));
+    #[cfg(debug_assertions)]
+    {
+        candidates.push(PathBuf::from("native/pdf_exporter"));
+        candidates.push(PathBuf::from("src-tauri/native/pdf_exporter"));
+        candidates.push(PathBuf::from("../src-tauri/native/pdf_exporter"));
+        candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("native/pdf_exporter"));
+    }
 
     for candidate in &candidates {
         if is_executable_file(candidate) {
@@ -206,6 +209,10 @@ pub async fn export_pdf_native(
         return Err("PDF olarak dışa aktarılacak içerik boş.".to_string());
     }
 
+    let bin_path = tokio::task::spawn_blocking(move || resolve_pdf_exporter_path(&app))
+        .await
+        .map_err(|e| format!("PDF dışa aktarma ikilisi çözülemedi: {e}"))??;
+
     let raw_name = default_name
         .as_deref()
         .map(str::trim)
@@ -233,11 +240,6 @@ pub async fn export_pdf_native(
         return Ok(None);
     };
     let target_path = file.path().to_path_buf();
-
-    let app_for_resolve = app.clone();
-    let bin_path = tokio::task::spawn_blocking(move || resolve_pdf_exporter_path(&app_for_resolve))
-        .await
-        .map_err(|e| format!("PDF dışa aktarma ikilisi çözülemedi: {e}"))??;
 
     let input_guard = TempFileGuard::create_new("openmd-pdf-in", "html")?;
     let output_guard = TempFileGuard::create_new("openmd-pdf-out", "pdf")?;

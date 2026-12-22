@@ -192,12 +192,9 @@ final class PDFExportDelegate: NSObject, WKNavigationDelegate {
     }
 
     func startTimeout() {
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 25.0) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25.0) { [weak self] in
             guard let self, !self.finished else { return }
-            FileHandle.standardError.write(
-                Data("pdf_exporter: timed out after 25.0 seconds waiting for PDF export\n".utf8)
-            )
-            exit(1)
+            self.fail("timed out after 25.0 seconds waiting for PDF export")
         }
     }
 
@@ -395,7 +392,7 @@ func main() -> Never {
     delegate.startTimeout()
     webView.loadFileURL(
         options.inputURL,
-        allowingReadAccessTo: options.inputURL.deletingLastPathComponent()
+        allowingReadAccessTo: options.inputURL
     )
 
     withExtendedLifetime(delegate) {
