@@ -8,6 +8,7 @@ import {
   Info, 
   Moon, 
   Sun, 
+  Monitor,
   Check, 
   FolderOpen, 
   Trash2, 
@@ -19,6 +20,7 @@ import { useTranslation } from '../i18n/LanguageContext';
 import { HistorySettings, HistoryStats, ThemeMode } from '../types/electron';
 import { clampHistorySettings, formatByteSize } from '../utils/historyUtils';
 import { ConfirmOptions } from '../hooks/useConfirm';
+import { ReadingWidth, PreviewFontFamily } from '../hooks/useEditorPreferences';
 
 export interface SettingsModalProps {
   isOpen: boolean;
@@ -27,6 +29,16 @@ export interface SettingsModalProps {
   onThemeChange: (theme: ThemeMode) => void;
   fontSize: number;
   onFontSizeChange: (size: number) => void;
+  readingWidth: ReadingWidth;
+  onReadingWidthChange: (width: ReadingWidth) => void;
+  fontFamily: PreviewFontFamily;
+  onFontFamilyChange: (family: PreviewFontFamily) => void;
+  lineHeight: number;
+  onLineHeightChange: (height: number) => void;
+  scrollSyncEnabled: boolean;
+  onToggleScrollSync: () => void;
+  typewriterMode: boolean;
+  onToggleTypewriterMode: () => void;
   defaultSavePath: string | null;
   onSelectDefaultSavePath: () => Promise<void>;
   onSetDocumentsDefault?: () => Promise<void>;
@@ -72,6 +84,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onThemeChange,
   fontSize,
   onFontSizeChange,
+  readingWidth,
+  onReadingWidthChange,
+  fontFamily,
+  onFontFamilyChange,
+  lineHeight,
+  onLineHeightChange,
+  scrollSyncEnabled,
+  onToggleScrollSync,
+  typewriterMode,
+  onToggleTypewriterMode,
   defaultSavePath,
   onSelectDefaultSavePath,
   onSetDocumentsDefault,
@@ -378,7 +400,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="settings-label">{t('settings.theme')}</div>
                   <div className="settings-desc">{t('settings.themeDesc')}</div>
                 </div>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button
                     className={`btn-secondary ${theme === 'dark' ? 'btn-selected' : ''}`}
                     onClick={() => onThemeChange('dark')}
@@ -396,6 +418,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <Sun size={14} />
                     <span>{t('settings.themeLight')}</span>
                     {theme === 'light' && <Check size={14} color="#38bdf8" />}
+                  </button>
+                  <button
+                    className={`btn-secondary ${theme === 'auto' ? 'btn-selected' : ''}`}
+                    onClick={() => onThemeChange('auto')}
+                    style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 14px' }}
+                  >
+                    <Monitor size={14} />
+                    <span>{t('settings.themeAuto')}</span>
+                    {theme === 'auto' && <Check size={14} color="#38bdf8" />}
                   </button>
                 </div>
               </div>
@@ -735,7 +766,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* EDITOR TAB */}
           {activeTab === 'editor' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               {/* Font Size */}
               <div className="settings-row">
                 <div className="settings-info">
@@ -746,7 +777,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <input
                     type="range"
                     min="11"
-                    max="26"
+                    max="28"
                     value={fontSize}
                     onChange={e => onFontSizeChange(parseInt(e.target.value, 10))}
                     style={{ width: 120, accentColor: 'var(--accent-primary)' }}
@@ -760,6 +791,111 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {fontSize}px
                   </span>
                 </div>
+              </div>
+
+              {/* Reading Width */}
+              <div className="settings-row">
+                <div className="settings-info">
+                  <div className="settings-label">{t('settings.readingWidth')}</div>
+                  <div className="settings-desc">{t('settings.readingWidthDesc')}</div>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {([
+                    ['narrow', t('settings.widthNarrow')],
+                    ['medium', t('settings.widthMedium')],
+                    ['wide', t('settings.widthWide')],
+                    ['full', t('settings.widthFull')],
+                  ] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`btn-secondary ${readingWidth === key ? 'btn-selected' : ''}`}
+                      onClick={() => onReadingWidthChange(key)}
+                      style={{ padding: '5px 10px', fontSize: 12 }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Preview Font Family */}
+              <div className="settings-row">
+                <div className="settings-info">
+                  <div className="settings-label">{t('settings.fontFamily')}</div>
+                  <div className="settings-desc">{t('settings.fontFamilyDesc')}</div>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {([
+                    ['sans', t('settings.fontSans')],
+                    ['serif', t('settings.fontSerif')],
+                    ['mono', t('settings.fontMono')],
+                  ] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`btn-secondary ${fontFamily === key ? 'btn-selected' : ''}`}
+                      onClick={() => onFontFamilyChange(key)}
+                      style={{ padding: '5px 10px', fontSize: 12 }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Line Height */}
+              <div className="settings-row">
+                <div className="settings-info">
+                  <div className="settings-label">{t('settings.lineHeight')}</div>
+                  <div className="settings-desc">{t('settings.lineHeightDesc')}</div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <input
+                    type="range"
+                    min="1.4"
+                    max="2.0"
+                    step="0.05"
+                    value={lineHeight}
+                    onChange={e => onLineHeightChange(parseFloat(e.target.value))}
+                    style={{ width: 120, accentColor: 'var(--accent-primary)' }}
+                  />
+                  <span style={{ fontFamily: 'var(--font-editor)', fontSize: 13, minWidth: 42, textAlign: 'right' }}>
+                    {lineHeight.toFixed(2)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Bidirectional Scroll Sync */}
+              <div className="settings-row">
+                <div className="settings-info">
+                  <div className="settings-label">{t('settings.scrollSync')}</div>
+                  <div className="settings-desc">{t('settings.scrollSyncDesc')}</div>
+                </div>
+                <label className="toggle-switch">
+                  <input
+                    type="checkbox"
+                    checked={scrollSyncEnabled}
+                    onChange={onToggleScrollSync}
+                  />
+                  <span className="toggle-slider" />
+                </label>
+              </div>
+
+              {/* Typewriter Mode */}
+              <div className="settings-row">
+                <div className="settings-info">
+                  <div className="settings-label">{t('settings.typewriterMode')}</div>
+                  <div className="settings-desc">{t('settings.typewriterModeDesc')}</div>
+                </div>
+                <label className="toggle-switch">
+                  <input
+                    type="checkbox"
+                    checked={typewriterMode}
+                    onChange={onToggleTypewriterMode}
+                  />
+                  <span className="toggle-slider" />
+                </label>
               </div>
             </div>
           )}

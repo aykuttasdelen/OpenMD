@@ -23,7 +23,8 @@ import { useDiagnostics } from './hooks/useDiagnostics';
 import { useWorkspace, WorkspaceTabBridge } from './hooks/useWorkspace';
 import { useTabs } from './hooks/useTabs';
 import { useHistory } from './hooks/useHistory';
-import { ViewMode, ThemeMode } from './types/electron';
+import { useEditorPreferences } from './hooks/useEditorPreferences';
+import { ViewMode } from './types/electron';
 import { getOpenMDAPI } from './api/tauriBridge';
 import { useTranslation } from './i18n/LanguageContext';
 import { extractOutline, calculateStats, getDirname } from './utils/markdownUtils';
@@ -32,14 +33,8 @@ import {
   FilePlus, FolderOpen, Save, Sidebar as SidebarIcon, Columns2, FileEdit, Eye, Share2,
   Sun, Moon, Search, ZoomIn, ZoomOut, RotateCcw, CheckCircle2, Copy,
   Settings as SettingsIcon, FolderCheck, X, XCircle, ScanText, History, TableProperties,
+  Maximize2, Minimize2, AlignCenter, ArrowUpDown,
 } from 'lucide-react';
-
-const UI_STORAGE_KEYS = {
-  THEME: 'openmd-theme',
-  FONT_SIZE: 'openmd-font-size',
-  SPLIT_RATIO: 'openmd-split-ratio',
-  SIDEBAR_WIDTH: 'openmd-sidebar-width',
-};
 
 export const App: React.FC = () => {
   const { t } = useTranslation();
@@ -47,9 +42,23 @@ export const App: React.FC = () => {
   const { confirmState, confirm: requestConfirm, handleConfirm, handleCancel } = useConfirm();
   const { historyUnavailable, autoSaveError, setAutoSaveError } = useDiagnostics();
 
-  const [theme, setTheme] = useState<ThemeMode>(
-    () => (localStorage.getItem(UI_STORAGE_KEYS.THEME) as ThemeMode) || 'dark'
-  );
+  // Refs (cursorPos is isolated inside StatusBar)
+  const splitPaneRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<EditorHandle>(null);
+  const statusBarRef = useRef<StatusBarHandle>(null);
+  const previewScrollRef = useRef<HTMLDivElement>(null);
+  const scrollSyncGuardRef = useRef(createScrollSyncGuard(150));
+
+  const {
+    theme, setTheme, resolvedTheme, toggleTheme,
+    fontSize, setFontSize, zoomIn: handleZoomIn, zoomOut: handleZoomOut, resetZoom: handleResetZoom,
+    readingWidth, setReadingWidth, fontFamily, setFontFamily, lineHeight, setLineHeight,
+    scrollSyncEnabled, toggleScrollSync,
+    typewriterMode, toggleTypewriterMode,
+    zenMode, setZenMode, toggleZenMode,
+    splitRatio, setSplitRatio, sidebarWidth, setSidebarWidth, dragTarget, setDragTarget,
+  } = useEditorPreferences({ splitPaneRef });
+
   const [viewMode, setViewMode] = useState<ViewMode>('split');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -59,31 +68,6 @@ export const App: React.FC = () => {
   const [ocrModalOpen, setOcrModalOpen] = useState(false);
   const [ocrInitialPdfPath, setOcrInitialPdfPath] = useState<string | null>(null);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
-
-  const [splitRatio, setSplitRatio] = useState<number>(() => {
-    const saved = localStorage.getItem(UI_STORAGE_KEYS.SPLIT_RATIO);
-    return saved ? parseFloat(saved) : 50;
-  });
-  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
-    const saved = localStorage.getItem(UI_STORAGE_KEYS.SIDEBAR_WIDTH);
-    return saved ? parseInt(saved, 10) : 260;
-  });
-  const [dragTarget, setDragTarget] = useState<'split' | 'sidebar' | null>(null);
-  const [fontSize, setFontSize] = useState<number>(() => {
-    const saved = localStorage.getItem(UI_STORAGE_KEYS.FONT_SIZE);
-    return saved ? parseInt(saved, 10) : 14;
-  });
-
-  // Refs (cursorPos is isolated inside StatusBar)
-  const splitPaneRef = useRef<HTMLDivElement>(null);
-  const editorRef = useRef<EditorHandle>(null);
-  const statusBarRef = useRef<StatusBarHandle>(null);
-  const previewScrollRef = useRef<HTMLDivElement>(null);
-  const scrollSyncGuardRef = useRef(createScrollSyncGuard(150));
-  const splitRatioRef = useRef(splitRatio);
-  splitRatioRef.current = splitRatio;
-  const sidebarWidthRef = useRef(sidebarWidth);
-  sidebarWidthRef.current = sidebarWidth;
 
   const tabBridgeRef = useRef<WorkspaceTabBridge | null>(null);
   const refreshHistoryStatsRef = useRef<() => Promise<void>>(async () => {});
@@ -145,58 +129,19 @@ export const App: React.FC = () => {
   const outlineItems = useMemo(() => extractOutline(activeTab ? activeTab.content : ''), [activeTab]);
   const stats = useMemo(() => calculateStats(activeTab ? activeTab.content : ''), [activeTab]);
 
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem(UI_STORAGE_KEYS.THEME, theme);
-    window.electronAPI?.setWindowTheme?.(theme);
-  }, [theme]);
-
-  useEffect(() => {
-    localStorage.setItem(UI_STORAGE_KEYS.FONT_SIZE, String(fontSize));
-  }, [fontSize]);
-
-  // Unified rAF drag resizing for split pane and sidebar
-  useEffect(() => {
-    if (!dragTarget) return;
-    let rafId: number | null = null;
-    document.body.classList.add('is-resizing');
-
-    const handleMouseMove = (e: MouseEvent) => {
-      if (rafId !== null) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        if (dragTarget === 'split' && splitPaneRef.current) {
-          const rect = splitPaneRef.current.getBoundingClientRect();
-          setSplitRatio(Math.max(20, Math.min(80, ((e.clientX - rect.left) / rect.width) * 100)));
-        } else if (dragTarget === 'sidebar') {
-          setSidebarWidth(Math.max(180, Math.min(500, e.clientX)));
-        }
-      });
-    };
-
-    const handleMouseUp = () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      document.body.classList.remove('is-resizing');
-      localStorage.setItem(
-        dragTarget === 'split' ? UI_STORAGE_KEYS.SPLIT_RATIO : UI_STORAGE_KEYS.SIDEBAR_WIDTH,
-        String(dragTarget === 'split' ? splitRatioRef.current : sidebarWidthRef.current)
-      );
-      setDragTarget(null);
-    };
-
-    window.addEventListener('mousemove', handleMouseMove, { passive: true });
-    window.addEventListener('mouseup', handleMouseUp);
-    return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-      document.body.classList.remove('is-resizing');
-    };
-  }, [dragTarget]);
+  const anyOverlayOpenRef = useRef(false);
+  anyOverlayOpenRef.current = Boolean(
+    commandPaletteOpen || workspaceSearchOpen || exportModalOpen || ocrModalOpen ||
+    settingsModalOpen || history.historyModalOpen || tabState.unsavedModalOpen || confirmState
+  );
+  const zenModeRef = useRef(zenMode);
+  zenModeRef.current = zenMode;
+  const scrollSyncEnabledRef = useRef(scrollSyncEnabled);
+  scrollSyncEnabledRef.current = scrollSyncEnabled;
 
   const handleEditorScrollLine = useCallback((line: number) => {
     const target = previewScrollRef.current;
-    if (!target || !scrollSyncGuardRef.current.claim('editor')) return;
+    if (!scrollSyncEnabledRef.current || !target || !scrollSyncGuardRef.current.claim('editor')) return;
     const maxScroll = target.scrollHeight - target.clientHeight;
     if (maxScroll <= 0) return;
     const anchors = collectPreviewScrollAnchors(target);
@@ -204,7 +149,7 @@ export const App: React.FC = () => {
   }, []);
 
   const handlePreviewScrollLine = useCallback((topLine: number) => {
-    if (!scrollSyncGuardRef.current.claim('preview')) return;
+    if (!scrollSyncEnabledRef.current || !scrollSyncGuardRef.current.claim('preview')) return;
     editorRef.current?.scrollToLineTop(topLine);
   }, []);
 
@@ -218,9 +163,6 @@ export const App: React.FC = () => {
   }, [tabState.setActiveTabId]);
 
   const handleSelectHeading = (line: number) => editorRef.current?.scrollToLine(line);
-  const handleZoomIn = () => setFontSize(prev => Math.min(28, prev + 1));
-  const handleZoomOut = () => setFontSize(prev => Math.max(11, prev - 1));
-  const handleResetZoom = () => setFontSize(14);
   const handleCursorChange = useCallback((line: number, col: number) => {
     statusBarRef.current?.setCursorPos(line, col);
   }, []);
@@ -240,6 +182,9 @@ export const App: React.FC = () => {
     handleDroppedPaths: tabState.handleDroppedPaths,
     handleWebDropFiles: tabState.handleWebDropFiles,
     openUnsavedModal: tabState.openUnsavedModal,
+    toggleZenMode,
+    toggleTypewriterMode,
+    toggleScrollSync,
     tabs: tabState.tabs,
     activeTabId: tabState.activeTabId,
   };
@@ -265,6 +210,11 @@ export const App: React.FC = () => {
     const isElectron = Boolean(window.electronAPI);
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && zenModeRef.current && !anyOverlayOpenRef.current) {
+        e.preventDefault();
+        setZenMode(false);
+        return;
+      }
       if (!(e.metaKey || e.ctrlKey)) return;
       if (e.key === '=' || e.key === '+') { e.preventDefault(); handleZoomIn(); return; }
       if (e.key === '-') { e.preventDefault(); handleZoomOut(); return; }
@@ -272,6 +222,11 @@ export const App: React.FC = () => {
 
       if (isElectron) return;
 
+      if (!e.shiftKey && ((e.altKey && e.key.toLowerCase() === 'z') || (e.altKey && e.code === 'KeyZ'))) {
+        e.preventDefault();
+        toggleZenMode();
+        return;
+      }
       if (e.key === ',') {
         e.preventDefault();
         setSettingsModalOpen(prev => !prev);
@@ -316,7 +271,8 @@ export const App: React.FC = () => {
   }, [
     tabState.activeTabId, tabState.handleNewFile, tabState.handleOpenFile,
     workspace.handleOpenFolder, tabState.handleSaveFile, tabState.handleCloseTab,
-    handleInsertFormat, history.openHistoryModal,
+    handleInsertFormat, history.openHistoryModal, handleZoomIn, handleZoomOut,
+    handleResetZoom, toggleZenMode, setZenMode,
   ]);
 
   // Electron Native Menu Command Dispatcher
@@ -350,6 +306,10 @@ export const App: React.FC = () => {
         'format-code': () => h.handleInsertFormat('```\n', '\n```', '// code'),
         'format-math': () => h.handleInsertFormat('$$\n', '\n$$', 'E = mc^2'),
         'format-link': () => h.handleInsertFormat('[', '](https://example.com)', 'link'),
+        'format-table': () => editorRef.current?.formatTableAtCursor(),
+        'toggle-zen-mode': h.toggleZenMode,
+        'toggle-typewriter-mode': h.toggleTypewriterMode,
+        'toggle-scroll-sync': h.toggleScrollSync,
       };
       if (simpleActions[cmd]) {
         simpleActions[cmd]();
@@ -417,15 +377,20 @@ export const App: React.FC = () => {
     { id: 'cmd-zoom-in', title: t('command.zoomIn'), shortcut: 'Cmd++', icon: <ZoomIn size={16} />, action: handleZoomIn },
     { id: 'cmd-zoom-out', title: t('command.zoomOut'), shortcut: 'Cmd+-', icon: <ZoomOut size={16} />, action: handleZoomOut },
     { id: 'cmd-zoom-reset', title: t('command.zoomReset'), shortcut: 'Cmd+0', icon: <RotateCcw size={16} />, action: handleResetZoom },
-    { id: 'cmd-theme', title: t('command.themeToggle', { target: theme === 'dark' ? t('settings.themeLight') : t('settings.themeDark') }), icon: theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />, action: () => setTheme(prev => (prev === 'dark' ? 'light' : 'dark')) },
+    { id: 'cmd-zen-mode', title: t('command.zenMode'), shortcut: 'Cmd+Alt+Z', icon: <Maximize2 size={16} />, action: toggleZenMode },
+    { id: 'cmd-typewriter-mode', title: t('command.typewriterMode'), icon: <AlignCenter size={16} />, action: toggleTypewriterMode },
+    { id: 'cmd-scroll-sync', title: t('command.scrollSync'), icon: <ArrowUpDown size={16} />, action: toggleScrollSync },
+    { id: 'cmd-theme', title: t('command.themeToggle', { target: resolvedTheme === 'dark' ? t('settings.themeLight') : t('settings.themeDark') }), icon: resolvedTheme === 'dark' ? <Sun size={16} /> : <Moon size={16} />, action: toggleTheme },
   ], [
     t, tabState.handleNewFile, tabState.handleOpenFile, workspace.handleOpenFolder,
     workspace.handleCloseWorkspace, tabState.handleSaveFile, tabState.autoSaveEnabled,
-    tabState.setAutoSaveEnabled, activeTab, theme, history.openHistoryModal,
+    tabState.setAutoSaveEnabled, activeTab, resolvedTheme, toggleTheme,
+    handleZoomIn, handleZoomOut, handleResetZoom, toggleZenMode, toggleTypewriterMode,
+    toggleScrollSync, history.openHistoryModal,
   ]);
 
   return (
-    <div className="app-container">
+    <div className={`app-container ${zenMode ? 'zen-mode' : ''}`}>
       <TitleBar
         documentTitle={activeTab?.title || t('app.title')}
         isModified={activeTab?.isModified || false}
@@ -433,8 +398,10 @@ export const App: React.FC = () => {
         onToggleSidebar={() => setSidebarOpen(prev => !prev)}
         viewMode={viewMode}
         onViewModeChange={setViewMode}
-        theme={theme}
-        onToggleTheme={() => setTheme(prev => (prev === 'dark' ? 'light' : 'dark'))}
+        theme={resolvedTheme}
+        onToggleTheme={toggleTheme}
+        zenMode={zenMode}
+        onToggleZenMode={toggleZenMode}
         onNewFile={tabState.handleNewFile}
         onOpenFile={tabState.handleOpenFile}
         onSaveFile={() => tabState.handleSaveFile(false)}
@@ -445,8 +412,20 @@ export const App: React.FC = () => {
         onOpenSettings={() => setSettingsModalOpen(true)}
       />
 
+      {zenMode && (
+        <button
+          type="button"
+          className="zen-exit-pill"
+          onClick={() => setZenMode(false)}
+          title={t('zen.exitTooltip')}
+        >
+          <Minimize2 size={13} />
+          <span>{t('zen.exit')}</span>
+        </button>
+      )}
+
       <div className="main-workspace">
-        <div style={{ width: sidebarOpen ? sidebarWidth : 0, display: 'flex', flexShrink: 0 }}>
+        <div className="sidebar-wrapper" style={{ width: sidebarOpen ? sidebarWidth : 0, display: 'flex', flexShrink: 0 }}>
           <Sidebar
             isOpen={sidebarOpen}
             rootPath={workspace.rootFolderPath}
@@ -508,12 +487,7 @@ export const App: React.FC = () => {
           )}
 
           {!tabState.defaultSavePath && !tabState.dismissedPrompt && (
-            <div style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 16px',
-              background: 'linear-gradient(90deg, rgba(37, 99, 235, 0.12) 0%, rgba(56, 189, 248, 0.08) 100%)',
-              borderBottom: '1px solid rgba(56, 189, 248, 0.2)', fontSize: 12.5,
-              color: 'var(--text-primary)', animation: 'fadeIn 0.2s ease-out',
-            }}>
+            <div className="default-save-banner">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <FolderCheck size={16} color="var(--accent-primary)" />
                 <span>{t('app.defaultSaveLocationPrompt')}</span>
@@ -538,8 +512,9 @@ export const App: React.FC = () => {
                   ref={editorRef}
                   docId={activeTab?.id || 'default-doc'}
                   value={activeTab ? activeTab.content : ''}
-                  theme={theme}
+                  theme={resolvedTheme}
                   fontSize={fontSize}
+                  typewriterMode={typewriterMode}
                   baseDir={baseDir}
                   onImageSaved={workspace.handleRefreshTree}
                   onChange={tabState.handleContentChange}
@@ -564,7 +539,7 @@ export const App: React.FC = () => {
                 <Preview
                   scrollRef={previewScrollRef}
                   content={activeTab ? activeTab.content : ''}
-                  theme={theme}
+                  theme={resolvedTheme}
                   fontSize={fontSize}
                   activeFilePath={activeTab?.filePath}
                   rootPath={workspace.rootFolderPath}
@@ -643,6 +618,16 @@ export const App: React.FC = () => {
         onThemeChange={setTheme}
         fontSize={fontSize}
         onFontSizeChange={setFontSize}
+        readingWidth={readingWidth}
+        onReadingWidthChange={setReadingWidth}
+        fontFamily={fontFamily}
+        onFontFamilyChange={setFontFamily}
+        lineHeight={lineHeight}
+        onLineHeightChange={setLineHeight}
+        scrollSyncEnabled={scrollSyncEnabled}
+        onToggleScrollSync={toggleScrollSync}
+        typewriterMode={typewriterMode}
+        onToggleTypewriterMode={toggleTypewriterMode}
         defaultSavePath={tabState.defaultSavePath}
         onSelectDefaultSavePath={tabState.handleSelectDefaultSavePath}
         onSetDocumentsDefault={tabState.handleSetDocumentsDefault}

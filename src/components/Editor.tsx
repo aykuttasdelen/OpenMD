@@ -35,6 +35,7 @@ interface EditorProps {
   value: string;
   theme: 'dark' | 'light' | 'auto';
   fontSize?: number;
+  typewriterMode?: boolean;
   baseDir?: string;
   onPasteImage?: (file: File) => Promise<string | null>;
   onImageSaved?: (savedPath: string) => void;
@@ -110,6 +111,18 @@ function runSmartListIndent(view: EditorView, direction: 'indent' | 'outdent'): 
   return true;
 }
 
+function centerActiveLine(view: EditorView, smooth: boolean): void {
+  const head = view.state.selection.main.head;
+  const scrollEl = view.scrollDOM;
+  const block = view.lineBlockAt(head);
+  const targetTop = Math.max(0, block.top + block.height / 2 - scrollEl.clientHeight * 0.45);
+  if (smooth && typeof scrollEl.scrollTo === 'function') {
+    scrollEl.scrollTo({ top: targetTop, behavior: 'smooth' });
+  } else {
+    scrollEl.scrollTop = targetTop;
+  }
+}
+
 function formatTableAtCursorInView(view: EditorView | null): boolean {
   if (!view) return false;
   const doc = view.state.doc;
@@ -156,6 +169,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
   value,
   theme,
   fontSize = 14,
+  typewriterMode = false,
   baseDir,
   onPasteImage,
   onImageSaved,
@@ -169,6 +183,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
   const viewRef = useRef<EditorView | null>(null);
   const themeCompartment = useRef(new Compartment());
   const fontSizeCompartment = useRef(new Compartment());
+  const typewriterCompartment = useRef(new Compartment());
   const isUpdatingFromProp = useRef(false);
   const imageAltRef = useRef(t('editor.imageAlt'));
 
@@ -181,6 +196,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
   const currentDocIdRef = useRef(docId);
   const themeRef = useRef(theme);
   const fontSizeRef = useRef(fontSize);
+  const typewriterModeRef = useRef(Boolean(typewriterMode));
   const baseDirRef = useRef(baseDir);
   const onPasteImageRef = useRef(onPasteImage);
   const onImageSavedRef = useRef(onImageSaved);
@@ -208,6 +224,10 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
   useEffect(() => {
     fontSizeRef.current = fontSize;
   }, [fontSize]);
+
+  useEffect(() => {
+    typewriterModeRef.current = Boolean(typewriterMode);
+  }, [typewriterMode]);
 
   useEffect(() => {
     baseDirRef.current = baseDir;
@@ -315,7 +335,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
     },
     '.cm-scroller': {
       fontFamily: 'var(--font-editor)',
-      lineHeight: '1.6'
+      lineHeight: 'var(--editor-line-height, 1.65)'
     },
     '.cm-line': {
       padding: '0 4px'
@@ -330,7 +350,23 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
     });
   };
 
-  const createExtensions = (currentTheme: 'dark' | 'light' | 'auto', currentSize: number) => {
+  const getTypewriterTheme = (enabled: boolean) => {
+    return EditorView.theme(
+      enabled
+        ? {
+            '.cm-content': {
+              paddingBottom: '45vh'
+            }
+          }
+        : {}
+    );
+  };
+
+  const createExtensions = (
+    currentTheme: 'dark' | 'light' | 'auto',
+    currentSize: number,
+    currentTypewriter: boolean
+  ) => {
     const isDarkMode = currentTheme === 'dark' || (currentTheme === 'auto' && (typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches));
 
     const updateListener = EditorView.updateListener.of((update) => {
@@ -342,6 +378,15 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
         const pos = update.state.selection.main.head;
         const line = update.state.doc.lineAt(pos);
         onCursorChangeRef.current(line.number, pos - line.from + 1);
+      }
+
+      if (typewriterModeRef.current && (update.selectionSet || update.docChanged) && !isUpdatingFromProp.current) {
+        const view = update.view;
+        const smooth = !update.docChanged;
+        requestAnimationFrame(() => {
+          if (!viewRef.current || viewRef.current !== view) return;
+          centerActiveLine(view, smooth);
+        });
       }
     });
 
@@ -503,6 +548,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
       ]),
       themeCompartment.current.of(isDarkMode ? oneDark : []),
       fontSizeCompartment.current.of(getFontSizeTheme(currentSize)),
+      typewriterCompartment.current.of(getTypewriterTheme(currentTypewriter)),
       baseTheme,
       updateListener,
       domHandlers,
@@ -516,7 +562,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
 
     const state = EditorState.create({
       doc: value,
-      extensions: createExtensions(theme, fontSize)
+      extensions: createExtensions(theme, fontSize, Boolean(typewriterMode))
     });
 
     tabStatesRef.current.set(docId, state);
@@ -573,7 +619,8 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
     const isDarkMode = theme === 'dark' || (theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
     const reconfigureEffects = [
       themeCompartment.current.reconfigure(isDarkMode ? oneDark : []),
-      fontSizeCompartment.current.reconfigure(getFontSizeTheme(fontSize))
+      fontSizeCompartment.current.reconfigure(getFontSizeTheme(fontSize)),
+      typewriterCompartment.current.reconfigure(getTypewriterTheme(Boolean(typewriterMode)))
     ];
 
     const existingState = tabStatesRef.current.get(docId);
@@ -595,7 +642,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
     } else {
       const newState = EditorState.create({
         doc: value,
-        extensions: createExtensions(theme, fontSize)
+        extensions: createExtensions(theme, fontSize, Boolean(typewriterMode))
       });
       tabStatesRef.current.set(docId, newState);
       view.setState(newState);
@@ -613,7 +660,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
     }
 
     isUpdatingFromProp.current = false;
-  }, [docId, value, theme, fontSize]);
+  }, [docId, value, theme, fontSize, typewriterMode]);
 
   // Update theme when changed
   useEffect(() => {
@@ -635,6 +682,22 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
       effects: fontSizeCompartment.current.reconfigure(getFontSizeTheme(fontSize))
     });
   }, [fontSize]);
+
+  // Update typewriter mode when changed
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+
+    view.dispatch({
+      effects: typewriterCompartment.current.reconfigure(getTypewriterTheme(Boolean(typewriterMode)))
+    });
+    if (typewriterMode) {
+      requestAnimationFrame(() => {
+        if (!viewRef.current || viewRef.current !== view) return;
+        centerActiveLine(view, false);
+      });
+    }
+  }, [typewriterMode]);
 
   return <div ref={containerRef} style={{ height: '100%', width: '100%', overflow: 'hidden' }} />;
 });

@@ -183,6 +183,9 @@ pub fn build_app_menu(
             &MenuItem::with_id(app, "search-workspace", if is_english { "Search in Workspace..." } else { "Çalışma Alanında Ara..." }, true, Some("CmdOrCtrl+Shift+F"))?,
             &MenuItem::with_id(app, "command-palette", if is_english { "Quick Switcher..." } else { "Hızlı Geçiş..." }, true, Some("CmdOrCtrl+P"))?,
             &MenuItem::with_id(app, "command-palette-commands", if is_english { "Command Palette..." } else { "Komut Paleti..." }, true, Some("CmdOrCtrl+Shift+P"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "format-table", if is_english { "Format Table" } else { "Tabloyu Hizala" }, true, Some("CmdOrCtrl+Alt+T"))?,
+            &MenuItem::with_id(app, "copy-rich-text", if is_english { "Copy as Rich Text" } else { "Zengin Metin Olarak Kopyala" }, true, Some("CmdOrCtrl+Alt+C"))?,
         ],
     )?;
 
@@ -208,6 +211,10 @@ pub fn build_app_menu(
             &MenuItem::with_id(app, "view-editor", if is_english { "Editor Only" } else { "Yalnızca Editör Modu" }, true, Some("CmdOrCtrl+1"))?,
             &MenuItem::with_id(app, "view-split", if is_english { "Split View" } else { "Bölünmüş Ekran (Editör & Önizleme)" }, true, Some("CmdOrCtrl+2"))?,
             &MenuItem::with_id(app, "view-preview", if is_english { "Preview Only" } else { "Yalnızca Önizleme Modu" }, true, Some("CmdOrCtrl+3"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "toggle-zen-mode", if is_english { "Focus Mode" } else { "Odak Modu" }, true, Some("CmdOrCtrl+Alt+Z"))?,
+            &MenuItem::with_id(app, "toggle-typewriter-mode", if is_english { "Typewriter Mode" } else { "Daktilo Modu" }, true, None::<&str>)?,
+            &MenuItem::with_id(app, "toggle-scroll-sync", if is_english { "Bidirectional Scroll Sync" } else { "Çift Yönlü Kaydırma Senkronu" }, true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::fullscreen(app, Some(if is_english { "Toggle Fullscreen" } else { "Tam Ekran" }))?,
         ],

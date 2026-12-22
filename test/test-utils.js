@@ -2549,6 +2549,154 @@ export const example = true
   console.log('✓ Phase 2 Task 3 source-contract tests passed');
 }
 
+// Test 42: Phase 2 Task 4 - useEditorPreferences, Live Auto Theme, Typography, Zen & Typewriter Modes
+{
+  const prefsPath = path.resolve('src/hooks/useEditorPreferences.ts');
+  const prefsSource = await fs.readFile(prefsPath, 'utf-8');
+
+  for (const token of [
+    'export type ReadingWidth',
+    'export type PreviewFontFamily',
+    'export const READING_WIDTH_MAP',
+    'export const FONT_FAMILY_MAP',
+    'export function useEditorPreferences',
+    'openmd-theme',
+    'openmd-font-size',
+    'openmd-reading-width',
+    'openmd-font-family',
+    'openmd-line-height',
+    'openmd-scroll-sync',
+    'openmd-typewriter-mode',
+    'prefers-color-scheme: dark',
+    "addEventListener('change'",
+    "removeEventListener('change'",
+    "setAttribute('data-theme', resolvedTheme)",
+    'setWindowTheme?.(theme)',
+    '--reading-max-width',
+    '--font-preview-active',
+    '--editor-line-height',
+    'toggleZenMode',
+    'toggleScrollSync',
+    'toggleTypewriterMode'
+  ]) {
+    assert(prefsSource.includes(token), `useEditorPreferences.ts must include ${token}`);
+  }
+  assert(
+    !/fonts\.googleapis\.com|cdn\.jsdelivr\.net/i.test(prefsSource),
+    'useEditorPreferences.ts must use local/system font stacks only (zero external CDNs)'
+  );
+
+  // App.tsx contracts
+  const appLines = appSource.split(/\r?\n/);
+  assert(
+    appLines.length < 700,
+    `src/App.tsx must remain strictly < 700 lines, found ${appLines.length}`
+  );
+  assert(
+    /import\s*\{[^}]*\buseEditorPreferences\b[^}]*\}\s*from\s*['"]\.\/hooks\/useEditorPreferences['"]/.test(appSource),
+    'App.tsx must import useEditorPreferences'
+  );
+  assert(
+    !/setAttribute\(['"]data-theme['"]/.test(appSource),
+    'App.tsx must delegate data-theme updates to useEditorPreferences'
+  );
+  assert(
+    /theme=\{resolvedTheme\}/.test(appSource),
+    'App.tsx must pass resolvedTheme to child components'
+  );
+  assert(
+    appSource.includes("e.altKey && e.key.toLowerCase() === 'z'"),
+    'App.tsx must bind Zen/Focus mode web fallback to CmdOrCtrl+Alt+Z'
+  );
+  assert(
+    !/e\.shiftKey\s*&&\s*(?:e\.key\.toLowerCase\(\)|lower)\s*===\s*['"]z['"]/.test(appSource),
+    'App.tsx must NEVER bind Cmd+Shift+Z (Redo) to Zen Mode'
+  );
+  for (const menuId of [
+    'toggle-zen-mode',
+    'toggle-typewriter-mode',
+    'toggle-scroll-sync',
+    'format-table'
+  ]) {
+    assert(appSource.includes(`'${menuId}'`), `App.tsx onMenuCommand must handle ${menuId}`);
+  }
+  assert(appSource.includes('zen-mode') && appSource.includes('zen-exit-pill'), 'App.tsx must render zen-mode class and exit pill');
+
+  // Editor.tsx contracts
+  assert(editorSource.includes('typewriterMode?: boolean'), 'Editor.tsx must accept typewriterMode prop');
+  assert(editorSource.includes('typewriterCompartment'), 'Editor.tsx must define typewriterCompartment');
+  assert(editorSource.includes("paddingBottom: '45vh'"), 'Editor.tsx typewriter mode must configure 45vh bottom padding');
+  assert(editorSource.includes('var(--editor-line-height'), 'Editor.tsx must use --editor-line-height');
+  assert(editorSource.includes('lineBlockAt('), 'Editor.tsx must center active cursor line using lineBlockAt');
+
+  // SettingsModal.tsx contracts
+  assert(settingsSource.includes('Monitor'), 'SettingsModal.tsx must use Monitor icon for System (auto) theme');
+  assert(settingsSource.includes("onThemeChange('auto')"), "SettingsModal.tsx must support 'auto' theme selection");
+  for (const token of ['readingWidth', 'fontFamily', 'lineHeight', 'scrollSyncEnabled', 'typewriterMode']) {
+    assert(settingsSource.includes(token), `SettingsModal.tsx must expose ${token} control`);
+  }
+
+  // TitleBar.tsx contracts
+  const titleBarSource = await fs.readFile(path.resolve('src/components/TitleBar.tsx'), 'utf-8');
+  assert(
+    titleBarSource.includes('onToggleZenMode') && titleBarSource.includes('Maximize2') && titleBarSource.includes('Minimize2'),
+    'TitleBar.tsx must include Zen mode toggle button'
+  );
+
+  // index.css contracts
+  const indexCssSource = await fs.readFile(path.resolve('src/index.css'), 'utf-8');
+  for (const token of [
+    'var(--reading-max-width',
+    'var(--font-preview-active',
+    'var(--editor-line-height',
+    '.app-container.zen-mode',
+    '.zen-exit-pill'
+  ]) {
+    assert(indexCssSource.includes(token), `src/index.css must include ${token}`);
+  }
+
+  // menu.rs contracts
+  assert(/"toggle-zen-mode"[\s\S]*?Some\("CmdOrCtrl\+Alt\+Z"\)/.test(menuRsSource), 'menu.rs must bind toggle-zen-mode to CmdOrCtrl+Alt+Z');
+  assert(/"format-table"[\s\S]*?Some\("CmdOrCtrl\+Alt\+T"\)/.test(menuRsSource), 'menu.rs must bind format-table to CmdOrCtrl+Alt+T');
+  assert(/"copy-rich-text"[\s\S]*?Some\("CmdOrCtrl\+Alt\+C"\)/.test(menuRsSource), 'menu.rs must bind copy-rich-text to CmdOrCtrl+Alt+C');
+  assert(menuRsSource.includes('"toggle-typewriter-mode"'), 'menu.rs must define toggle-typewriter-mode');
+  assert(menuRsSource.includes('"toggle-scroll-sync"'), 'menu.rs must define toggle-scroll-sync');
+
+  // i18n keys parity
+  const requiredTask4Keys = [
+    'titlebar.zenMode',
+    'zen.exit',
+    'zen.exitTooltip',
+    'settings.themeAuto',
+    'settings.readingWidth',
+    'settings.readingWidthDesc',
+    'settings.widthNarrow',
+    'settings.widthMedium',
+    'settings.widthWide',
+    'settings.widthFull',
+    'settings.fontFamily',
+    'settings.fontFamilyDesc',
+    'settings.fontSans',
+    'settings.fontSerif',
+    'settings.fontMono',
+    'settings.lineHeight',
+    'settings.lineHeightDesc',
+    'settings.scrollSync',
+    'settings.scrollSyncDesc',
+    'settings.typewriterMode',
+    'settings.typewriterModeDesc',
+    'command.zenMode',
+    'command.typewriterMode',
+    'command.scrollSync'
+  ];
+  for (const key of requiredTask4Keys) {
+    assert(translations.tr[key]?.length > 0, `Turkish key "${key}" must exist`);
+    assert(translations.en[key]?.length > 0, `English key "${key}" must exist`);
+  }
+
+  console.log('✓ Phase 2 Task 4 source-contract tests passed');
+}
+
 console.log('\nAll automated tests passed successfully! 🎉');
 
 

@@ -13,7 +13,9 @@ import {
   Command,
   Settings as SettingsIcon,
   ScanText,
-  History
+  History,
+  Maximize2,
+  Minimize2
 } from 'lucide-react';
 import { ViewMode, ThemeMode } from '../types/electron';
 import { useTranslation } from '../i18n/LanguageContext';
@@ -35,6 +37,8 @@ interface TitleBarProps {
   onOpenHistory?: () => void;
   onOpenCommandPalette: () => void;
   onOpenSettings: () => void;
+  zenMode?: boolean;
+  onToggleZenMode?: () => void;
 }
 
 export const TitleBar: React.FC<TitleBarProps> = React.memo(({
@@ -53,7 +57,9 @@ export const TitleBar: React.FC<TitleBarProps> = React.memo(({
   onOpenOCR,
   onOpenHistory,
   onOpenCommandPalette,
-  onOpenSettings
+  onOpenSettings,
+  zenMode = false,
+  onToggleZenMode
 }) => {
   const { t } = useTranslation();
 
@@ -189,6 +195,17 @@ export const TitleBar: React.FC<TitleBarProps> = React.memo(({
         >
           <SettingsIcon size={16} />
         </button>
+
+        {/* Zen / Focus mode toggle */}
+        {onToggleZenMode && (
+          <button
+            className={`btn-icon ${zenMode ? 'active' : ''}`}
+            onClick={onToggleZenMode}
+            title={t('titlebar.zenMode')}
+          >
+            {zenMode ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+          </button>
+        )}
 
         {/* Theme toggle */}
         <button 
