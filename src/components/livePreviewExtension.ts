@@ -49,8 +49,8 @@ function buildDecorations(
 
   const activeLines = new Set<number>();
   for (const range of view.state.selection.ranges) {
-    const s = doc.lineAt(range.from).number;
-    const e = doc.lineAt(range.to).number;
+    const s = Math.max(startLine, doc.lineAt(range.from).number);
+    const e = Math.min(endLine, doc.lineAt(range.to).number);
     for (let lineNo = s; lineNo <= e; lineNo++) {
       activeLines.add(lineNo);
     }
@@ -178,8 +178,8 @@ export function createLivePreviewExtension(opts: LivePreviewExtensionOptions = {
       if (!(event.metaKey || event.ctrlKey) || event.button !== 0) {
         return false;
       }
-      const target = event.target as HTMLElement | null;
-      const anchor = target?.closest<HTMLElement>('[data-lp-href]');
+      const anchor =
+        event.target instanceof Element ? event.target.closest<HTMLElement>('[data-lp-href]') : null;
       if (!anchor) return false;
 
       const rawHref = anchor.getAttribute('data-lp-href');

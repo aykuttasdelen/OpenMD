@@ -250,7 +250,20 @@ pub fn validate_ocr_languages(raw: &str) -> Result<String, String> {
     Ok(normalized.join(","))
 }
 
-pub fn decode_fallback_base64_image(raw: &str) -> Result<Vec<u8>, String> {
+fn map_allowed_image_mime_subtype(subtype: &str) -> Result<&'static str, String> {
+    match subtype.to_ascii_lowercase().as_str() {
+        "png" => Ok("png"),
+        "jpeg" | "jpg" => Ok("jpg"),
+        "webp" => Ok("webp"),
+        "tiff" | "tif" => Ok("tiff"),
+        "heic" => Ok("heic"),
+        "bmp" => Ok("bmp"),
+        "gif" => Ok("gif"),
+        _ => Err(format!("Desteklenmeyen görsel MIME türü: image/{}", subtype)),
+    }
+}
+
+pub fn decode_fallback_base64_image(raw: &str) -> Result<(Vec<u8>, &'static str), String> {
     use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 
     let trimmed = raw.trim();
@@ -258,16 +271,17 @@ pub fn decode_fallback_base64_image(raw: &str) -> Result<Vec<u8>, String> {
         return Err("Boş görsel verisi.".to_string());
     }
 
-    let b64_payload = if trimmed.starts_with("data:") {
-        if !trimmed.starts_with("data:image/") {
+    let (ext, b64_payload) = if trimmed.starts_with("data:") {
+        let Some(after_prefix) = trimmed.strip_prefix("data:image/") else {
             return Err("Geçersiz görsel data URL öneki.".to_string());
-        }
-        let Some((_, rest)) = trimmed.split_once(";base64,") else {
+        };
+        let Some((subtype, rest)) = after_prefix.split_once(";base64,") else {
             return Err("Geçersiz base64 data URL biçimi.".to_string());
         };
-        rest
+        let ext = map_allowed_image_mime_subtype(subtype.trim())?;
+        (ext, rest)
     } else {
-        trimmed
+        ("png", trimmed)
     };
 
     if b64_payload.is_empty() {
@@ -276,7 +290,10 @@ pub fn decode_fallback_base64_image(raw: &str) -> Result<Vec<u8>, String> {
 
     let max_b64_len = (MAX_IMAGE_OCR_BYTES as usize).div_ceil(3) * 4;
     if b64_payload.len() > max_b64_len {
-        return Err("Görsel boyutu 25 MiB sınırını aşıyor.".to_string());
+        return Err(format!(
+            "Görsel boyutu {} MiB sınırını aşıyor.",
+            MAX_IMAGE_OCR_BYTES / (1024 * 1024)
+        ));
     }
 
     let bytes = BASE64
@@ -294,7 +311,7 @@ pub fn decode_fallback_base64_image(raw: &str) -> Result<Vec<u8>, String> {
         ));
     }
 
-    Ok(bytes)
+    Ok((bytes, ext))
 }
 
 fn spawn_bounded_stderr_reader(mut stderr: ChildStderr) -> tokio::task::JoinHandle<String> {
@@ -471,9 +488,9 @@ pub async fn ocr_clipboard_image(
         .map_err(|e| format!("OCR hedef çözümü başarısız: {}", e))??;
 
     if let Some(raw_b64) = fallback_base64 {
-        let bytes = decode_fallback_base64_image(&raw_b64)?;
+        let (bytes, ext) = decode_fallback_base64_image(&raw_b64)?;
         let temp_guard =
-            crate::commands::export_ops::TempFileGuard::create_new("openmd-ocr", "png")?;
+            crate::commands::export_ops::TempFileGuard::create_new("openmd-ocr", ext)?;
         tokio::fs::write(temp_guard.path(), &bytes)
             .await
             .map_err(|e| format!("Geçici OCR görseli yazılamadı: {}", e))?;
@@ -735,10 +752,35 @@ mod tests {
     fn test_decode_fallback_base64_image_and_temp_guard_cleanup() {
         let png_bytes = b"\x89PNG\r\n\x1a\nfake";
         let raw_b64 = BASE64.encode(png_bytes);
-        assert_eq!(decode_fallback_base64_image(&raw_b64).unwrap(), png_bytes);
+        assert_eq!(
+            decode_fallback_base64_image(&raw_b64).unwrap(),
+            (png_bytes.to_vec(), "png")
+        );
 
         let data_url = format!("data:image/png;base64,{raw_b64}");
-        assert_eq!(decode_fallback_base64_image(&data_url).unwrap(), png_bytes);
+        assert_eq!(
+            decode_fallback_base64_image(&data_url).unwrap(),
+            (png_bytes.to_vec(), "png")
+        );
+
+        let jpeg_url = format!("data:image/jpeg;base64,{raw_b64}");
+        assert_eq!(
+            decode_fallback_base64_image(&jpeg_url).unwrap(),
+            (png_bytes.to_vec(), "jpg")
+        );
+
+        let webp_url = format!("data:image/webp;base64,{raw_b64}");
+        assert_eq!(
+            decode_fallback_base64_image(&webp_url).unwrap(),
+            (png_bytes.to_vec(), "webp")
+        );
+
+        let svg_url = format!("data:image/svg+xml;base64,{raw_b64}");
+        assert!(
+            decode_fallback_base64_image(&svg_url).is_err(),
+            "SVG data URL must be rejected"
+        );
+        assert!(decode_fallback_base64_image(&format!("data:text/plain;base64,{raw_b64}")).is_err());
 
         assert!(decode_fallback_base64_image("").is_err());
         assert!(decode_fallback_base64_image("not!valid!base64").is_err());
@@ -747,7 +789,13 @@ mod tests {
         let max_b64_len = (MAX_IMAGE_OCR_BYTES as usize).div_ceil(3) * 4;
         let oversized_err = decode_fallback_base64_image(&"A".repeat(max_b64_len + 4))
             .expect_err("oversized base64 payload should be rejected");
-        assert_eq!(oversized_err, "Görsel boyutu 25 MiB sınırını aşıyor.");
+        assert_eq!(
+            oversized_err,
+            format!(
+                "Görsel boyutu {} MiB sınırını aşıyor.",
+                MAX_IMAGE_OCR_BYTES / (1024 * 1024)
+            )
+        );
 
         let tmp_path;
         {

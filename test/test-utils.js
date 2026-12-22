@@ -3537,8 +3537,14 @@ export const example = true
     'livePreviewExtension.ts must export createLivePreviewExtension'
   );
   assert(
-    livePreviewExtSource.includes('view.visibleRanges'),
-    'livePreviewExtension.ts must scope decoration rebuilds to view.visibleRanges'
+    livePreviewExtSource.includes('view.visibleRanges') &&
+      livePreviewExtSource.includes('Math.max(startLine') &&
+      livePreviewExtSource.includes('Math.min(endLine'),
+    'livePreviewExtension.ts must scope decoration rebuilds and activeLines clamping to view.visibleRanges'
+  );
+  assert(
+    livePreviewExtSource.includes('event.target instanceof Element'),
+    'livePreviewExtension.ts must guard event.target instanceof Element before calling .closest()'
   );
   assert(
     livePreviewExtSource.includes('view.composing') &&
@@ -3635,10 +3641,14 @@ export const example = true
     'src/hooks/useImageOcr.ts must export useImageOcr'
   );
   assert(
+    /replaceSelection:\s*\(text:\s*string\)\s*=>\s*void/.test(editorSource),
+    'EditorHandle must declare replaceSelection'
+  );
+  assert(
     useImageOcrSource.includes('ocrBusyRef') &&
       useImageOcrSource.includes('CLIPBOARD_NO_IMAGE') &&
-      useImageOcrSource.includes('editorRef.current?.insertText'),
-    'useImageOcr.ts must guard concurrent runs (ocrBusyRef), handle CLIPBOARD_NO_IMAGE, and insert OCR text via editorRef.current?.insertText'
+      useImageOcrSource.includes('editorRef.current.replaceSelection(result.markdown)'),
+    'useImageOcr.ts must guard concurrent runs (ocrBusyRef), handle CLIPBOARD_NO_IMAGE, and insert OCR text via editorRef.current.replaceSelection(result.markdown)'
   );
   assert(
     useImageOcrSource.includes('en-US,tr-TR') && useImageOcrSource.includes('tr-TR,en-US'),

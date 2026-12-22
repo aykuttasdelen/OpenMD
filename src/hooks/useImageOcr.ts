@@ -66,7 +66,7 @@ export function useImageOcr({
         if (!result.markdown?.trim()) {
           pushToast('info', t('ocr.noTextFound'));
         } else {
-          editorRef.current?.insertText(result.markdown);
+          editorRef.current.replaceSelection(result.markdown);
           pushToast('success', t('ocr.imageSuccess'));
         }
       } catch (err) {

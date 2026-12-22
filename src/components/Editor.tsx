@@ -23,6 +23,7 @@ import { createLivePreviewExtension } from './livePreviewExtension';
 
 export interface EditorHandle {
   insertText: (prefix: string, suffix?: string, defaultText?: string) => void;
+  replaceSelection: (text: string) => void;
   scrollToLine: (lineNumber: number) => void;
   getTopVisibleLine: () => number;
   scrollToLineTop: (line: number) => void;
@@ -293,6 +294,17 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
           anchor: range.from + prefix.length,
           head: range.from + prefix.length + selected.length
         }
+      });
+      view.focus();
+    },
+
+    replaceSelection: (text: string) => {
+      const view = viewRef.current;
+      if (!view) return;
+      const range = view.state.selection.main;
+      view.dispatch({
+        changes: { from: range.from, to: range.to, insert: text },
+        selection: { anchor: range.from + text.length }
       });
       view.focus();
     },
