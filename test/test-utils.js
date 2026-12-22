@@ -3627,6 +3627,103 @@ export const example = true
   console.log('✓ Phase 3 Task 2 Live Preview CM6 extension & useAppCommands source-contract tests passed');
 }
 
+// Phase 3 Task 4: Image & Clipboard OCR hook, shortcuts (Cmd+Alt+V / Cmd+Alt+I), menu, and i18n source-contract tests
+{
+  const useImageOcrSource = await fs.readFile(path.resolve('src/hooks/useImageOcr.ts'), 'utf-8');
+  assert(
+    /export function useImageOcr\b/.test(useImageOcrSource),
+    'src/hooks/useImageOcr.ts must export useImageOcr'
+  );
+  assert(
+    useImageOcrSource.includes('ocrBusyRef') &&
+      useImageOcrSource.includes('CLIPBOARD_NO_IMAGE') &&
+      useImageOcrSource.includes('editorRef.current?.insertText'),
+    'useImageOcr.ts must guard concurrent runs (ocrBusyRef), handle CLIPBOARD_NO_IMAGE, and insert OCR text via editorRef.current?.insertText'
+  );
+  assert(
+    useImageOcrSource.includes('en-US,tr-TR') && useImageOcrSource.includes('tr-TR,en-US'),
+    'useImageOcr.ts must map UI language to OCR language pairs'
+  );
+  assert(
+    useImageOcrSource.includes("t('ocr.desktopOnly')") &&
+      useImageOcrSource.includes("t('ocr.alreadyRunning')") &&
+      useImageOcrSource.includes("t('ocr.noTextFound')") &&
+      useImageOcrSource.includes("t('ocr.noActiveEditor')"),
+    'useImageOcr.ts must handle web-only, busy, empty-text, and inactive-editor states cleanly'
+  );
+
+  const tauriBridgeSource = await fs.readFile(path.resolve('src/api/tauriBridge.ts'), 'utf-8');
+  assert(
+    tauriBridgeSource.includes("invoke<string | null>('open_image_dialog')") &&
+      tauriBridgeSource.includes("invoke<OCRResult>('ocr_image_file'") &&
+      tauriBridgeSource.includes("invoke<OCRResult>('ocr_clipboard_image'"),
+    'tauriBridge.ts must expose openImageDialog, ocrImageFile, and ocrClipboardImage'
+  );
+
+  const electronDtsSource = await fs.readFile(path.resolve('src/types/electron.d.ts'), 'utf-8');
+  assert(
+    electronDtsSource.includes('openImageDialog?:') &&
+      electronDtsSource.includes('ocrImageFile?:') &&
+      electronDtsSource.includes('ocrClipboardImage?:'),
+    'electron.d.ts must declare openImageDialog, ocrImageFile, and ocrClipboardImage'
+  );
+
+  assert(
+    useAppCommandsSource.includes("'ocr-clipboard-image'") &&
+      useAppCommandsSource.includes("'ocr-image-file'") &&
+      useAppCommandsSource.includes("'cmd-ocr-clipboard'") &&
+      useAppCommandsSource.includes("'cmd-ocr-image'"),
+    'useAppCommands.tsx must wire ocr-clipboard-image and ocr-image-file menu and command palette actions'
+  );
+
+  const keyDownMatch = useAppCommandsSource.match(/const handleKeyDown = \(e: KeyboardEvent\) => \{([\s\S]*?)\n    \};/);
+  assert(keyDownMatch, 'Could not locate handleKeyDown in useAppCommands.tsx');
+  const keyDownBody = keyDownMatch[1];
+  assert(
+    /!e\.shiftKey\s*&&\s*e\.altKey\s*&&\s*\(e\.key\.toLowerCase\(\)\s*===\s*'v'\s*\|\|\s*e\.code\s*===\s*'KeyV'\)/.test(keyDownBody) &&
+      /!e\.shiftKey\s*&&\s*e\.altKey\s*&&\s*\(e\.key\.toLowerCase\(\)\s*===\s*'i'\s*\|\|\s*e\.code\s*===\s*'KeyI'\)/.test(keyDownBody),
+    'useAppCommands.tsx must match Cmd+Alt+V (KeyV) and Cmd+Alt+I (KeyI) with !e.shiftKey'
+  );
+  assert(
+    !/e\.shiftKey[\s\S]{0,60}(?:'v'|KeyV)|(?:'v'|KeyV)[\s\S]{0,60}e\.shiftKey(?!\s*\))/.test(
+      keyDownBody.replace(/!e\.shiftKey/g, '')
+    ),
+    'useAppCommands.tsx must NEVER intercept Cmd+Shift+V'
+  );
+
+  assert(
+    /"ocr-clipboard-image"[\s\S]*?Some\("CmdOrCtrl\+Alt\+V"\)/.test(menuRsSource) &&
+      /"ocr-image-file"[\s\S]*?Some\("CmdOrCtrl\+Alt\+I"\)/.test(menuRsSource),
+    'src-tauri/src/menu.rs must define ocr-clipboard-image (CmdOrCtrl+Alt+V) and ocr-image-file (CmdOrCtrl+Alt+I)'
+  );
+
+  assert(
+    /import\s*\{[^}]*\buseImageOcr\b[^}]*\}\s*from\s*['"]\.\/hooks\/useImageOcr['"]/.test(appSource) &&
+      appSource.includes('handleOcrClipboardImage') &&
+      appSource.includes('handleOcrImageFile'),
+    'App.tsx must import useImageOcr and wire handleOcrClipboardImage/handleOcrImageFile'
+  );
+  const appLineCount = appSource.split(/\r?\n/).length;
+  assert(appLineCount < 700, `src/App.tsx must remain < 700 lines, found ${appLineCount}`);
+
+  for (const key of [
+    'command.ocrClipboard',
+    'command.ocrImage',
+    'ocr.alreadyRunning',
+    'ocr.desktopOnly',
+    'ocr.clipboardNoImage',
+    'ocr.noTextFound',
+    'ocr.imageSuccess',
+    'ocr.imageError',
+    'ocr.noActiveEditor'
+  ]) {
+    assert(translations.tr[key]?.length > 0, `Turkish translation for "${key}" must exist`);
+    assert(translations.en[key]?.length > 0, `English translation for "${key}" must exist`);
+  }
+
+  console.log('✓ Phase 3 Task 4 Image & Clipboard OCR source-contract tests passed');
+}
+
 console.log('\nAll automated tests passed successfully! 🎉');
 
 

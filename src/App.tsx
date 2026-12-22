@@ -25,6 +25,7 @@ import { useTabs } from './hooks/useTabs';
 import { useHistory } from './hooks/useHistory';
 import { useEditorPreferences } from './hooks/useEditorPreferences';
 import { useAppCommands } from './hooks/useAppCommands';
+import { useImageOcr } from './hooks/useImageOcr';
 import { ViewMode } from './types/electron';
 import { useTranslation } from './i18n/LanguageContext';
 import { extractOutline, calculateStats, getDirname } from './utils/markdownUtils';
@@ -32,7 +33,7 @@ import { collectPreviewScrollAnchors, createScrollSyncGuard, mapLineToPreviewScr
 import { FolderCheck, X, Minimize2 } from 'lucide-react';
 
 export const App: React.FC = () => {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const { toasts, pushToast, dismissToast } = useToast();
   const { confirmState, confirm: requestConfirm, handleConfirm, handleCancel } = useConfirm();
   const { historyUnavailable, autoSaveError, setAutoSaveError } = useDiagnostics();
@@ -178,6 +179,13 @@ export const App: React.FC = () => {
     }
   }, [activeTab, baseDir, pushToast, t, tabState.defaultSavePath]);
 
+  const { handleOcrClipboardImage, handleOcrImageFile } = useImageOcr({
+    editorRef,
+    pushToast,
+    language,
+    t,
+  });
+
   // Keep latest handlers and state in a ref so native IPC listeners register only once
   const latestHandlers = {
     handleDroppedPaths: tabState.handleDroppedPaths,
@@ -226,6 +234,8 @@ export const App: React.FC = () => {
     handleOpenRecentFile: tabState.handleOpenRecentFile,
     handleOpenRecentWorkspace: workspace.handleOpenRecentWorkspace,
     handleCopyRichText,
+    handleOcrClipboardImage,
+    handleOcrImageFile,
   });
 
   // App Close Interception

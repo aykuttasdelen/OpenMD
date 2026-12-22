@@ -101,6 +101,10 @@ export const tauriAPI = {
     return invoke<string | null>('open_pdf_dialog');
   },
 
+  openImageDialog: async (): Promise<string | null> => {
+    return invoke<string | null>('open_image_dialog');
+  },
+
   saveFileDialog: async (
     defaultName?: string,
     content?: string,
@@ -377,6 +381,23 @@ export const tauriAPI = {
       outputDir: options.outputDir || null,
       subfolder: options.subfolder || null,
       imagePlacement: options.imagePlacement || null,
+    });
+  },
+
+  ocrImageFile: async (imagePath: string, languages?: string): Promise<OCRResult> => {
+    return invoke<OCRResult>('ocr_image_file', {
+      imagePath,
+      languages: languages || null,
+    });
+  },
+
+  ocrClipboardImage: async (
+    languages?: string,
+    fallbackBase64?: string
+  ): Promise<OCRResult> => {
+    return invoke<OCRResult>('ocr_clipboard_image', {
+      languages: languages || null,
+      fallbackBase64: fallbackBase64 || null,
     });
   },
 

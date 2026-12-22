@@ -188,6 +188,7 @@ export interface ElectronAPI {
   readImageBase64?: (filePath: string, baseDir?: string) => Promise<string>;
   openFileDialog: () => Promise<{ filePath: string; content: string; name: string } | null>;
   openPdfDialog?: () => Promise<string | null>;
+  openImageDialog?: () => Promise<string | null>;
   saveFileDialog: (defaultName?: string, content?: string, defaultDir?: string) => Promise<string | null>;
   openDirectoryDialog: (markdownOnly?: boolean) => Promise<{ dirPath: string; tree: FileItem[] } | null>;
   readDirectory: (dirPath: string, markdownOnly?: boolean) => Promise<FileItem[]>;
@@ -217,6 +218,8 @@ export interface ElectronAPI {
   closeWindow: (force?: boolean) => Promise<void>;
   cancelClose: () => Promise<void>;
   processPdfOCR?: (options: OCROptions) => Promise<OCRResult>;
+  ocrImageFile?: (imagePath: string, languages?: string) => Promise<OCRResult>;
+  ocrClipboardImage?: (languages?: string, fallbackBase64?: string) => Promise<OCRResult>;
   onOCRProgress?: (callback: (progress: OCRProgress) => void) => () => void;
   onMenuCommand: (callback: (command: string) => void) => () => void;
   onWindowClosing: (callback: () => void) => () => void;

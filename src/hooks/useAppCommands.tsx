@@ -48,6 +48,8 @@ export interface UseAppCommandsParams {
   handleOpenRecentFile: (index: number) => Promise<void> | void;
   handleOpenRecentWorkspace: (index: number) => Promise<void> | void;
   handleCopyRichText: () => Promise<void> | void;
+  handleOcrClipboardImage: () => Promise<void> | void;
+  handleOcrImageFile: () => Promise<void> | void;
 }
 
 export function useAppCommands({
@@ -88,6 +90,8 @@ export function useAppCommands({
   handleOpenRecentFile,
   handleOpenRecentWorkspace,
   handleCopyRichText,
+  handleOcrClipboardImage,
+  handleOcrImageFile,
 }: UseAppCommandsParams): { commands: CommandItem[] } {
   const latestHandlers = {
     handleNewFile,
@@ -104,6 +108,8 @@ export function useAppCommands({
     toggleTypewriterMode,
     toggleScrollSync,
     handleCopyRichText,
+    handleOcrClipboardImage,
+    handleOcrImageFile,
     activeTabId,
   };
   const latestHandlersRef = useRef(latestHandlers);
@@ -134,6 +140,16 @@ export function useAppCommands({
       if (!e.shiftKey && e.altKey && (e.key.toLowerCase() === 'c' || e.code === 'KeyC')) {
         e.preventDefault();
         void handleCopyRichText();
+        return;
+      }
+      if (!e.shiftKey && e.altKey && (e.key.toLowerCase() === 'v' || e.code === 'KeyV')) {
+        e.preventDefault();
+        void handleOcrClipboardImage();
+        return;
+      }
+      if (!e.shiftKey && e.altKey && (e.key.toLowerCase() === 'i' || e.code === 'KeyI')) {
+        e.preventDefault();
+        void handleOcrImageFile();
         return;
       }
       if (e.key === ',') {
@@ -183,6 +199,7 @@ export function useAppCommands({
     handleOpenFolder, handleSaveFile, handleCloseTab,
     handleInsertFormat, openHistoryModal, handleZoomIn, handleZoomOut,
     handleResetZoom, toggleZenMode, setZenMode, handleCopyRichText,
+    handleOcrClipboardImage, handleOcrImageFile,
   ]);
 
   // Native Menu Command Dispatcher (single registration with [] deps)
@@ -211,6 +228,8 @@ export function useAppCommands({
         'export-html': () => setExportModalOpen(true),
         'export-pdf': () => setExportModalOpen(true),
         'ocr-pdf': () => { setOcrInitialPdfPath(null); setOcrModalOpen(true); },
+        'ocr-clipboard-image': () => { void h.handleOcrClipboardImage(); },
+        'ocr-image-file': () => { void h.handleOcrImageFile(); },
         'find': () => editorRef.current?.openFind(),
         'format-bold': () => h.handleInsertFormat('**', '**', 'bold text'),
         'format-italic': () => h.handleInsertFormat('*', '*', 'italic text'),
@@ -251,6 +270,8 @@ export function useAppCommands({
     { id: 'cmd-settings', title: t('command.settings'), shortcut: 'Cmd+,', icon: <SettingsIcon size={16} />, action: () => setSettingsModalOpen(true) },
     { id: 'cmd-export', title: t('command.export'), shortcut: 'Cmd+E', icon: <Share2 size={16} />, action: () => setExportModalOpen(true) },
     { id: 'cmd-ocr-pdf', title: t('command.ocr'), icon: <ScanText size={16} />, action: () => { setOcrInitialPdfPath(null); setOcrModalOpen(true); } },
+    { id: 'cmd-ocr-clipboard', title: t('command.ocrClipboard'), shortcut: 'Cmd+Alt+V', icon: <ScanText size={16} />, action: () => { void handleOcrClipboardImage(); } },
+    { id: 'cmd-ocr-image', title: t('command.ocrImage'), shortcut: 'Cmd+Alt+I', icon: <ScanText size={16} />, action: () => { void handleOcrImageFile(); } },
     { id: 'cmd-copy-md', title: t('command.copyMarkdown'), icon: <Copy size={16} />, action: () => { if (activeTab) navigator.clipboard.writeText(activeTab.content); } },
     { id: 'cmd-copy-rich-text', title: t('command.copyRichText'), shortcut: 'Cmd+Alt+C', icon: <Copy size={16} />, action: () => { void handleCopyRichText(); } },
     { id: 'cmd-sidebar', title: t('command.sidebar'), shortcut: 'Cmd+\\', icon: <SidebarIcon size={16} />, action: () => setSidebarOpen(prev => !prev) },
@@ -274,6 +295,7 @@ export function useAppCommands({
     setAutoSaveEnabled, activeTab, resolvedTheme, toggleTheme,
     handleZoomIn, handleZoomOut, handleResetZoom, toggleZenMode, toggleTypewriterMode,
     toggleScrollSync, openHistoryModal, handleCopyRichText,
+    handleOcrClipboardImage, handleOcrImageFile,
   ]);
 
   return { commands };

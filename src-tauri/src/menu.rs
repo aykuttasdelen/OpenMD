@@ -158,6 +158,8 @@ pub fn build_app_menu(
             &MenuItem::with_id(app, "version-history", if is_english { "Version History..." } else { "Sürüm Geçmişi..." }, true, Some("CmdOrCtrl+Shift+H"))?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "ocr-pdf", if is_english { "Import PDF with OCR..." } else { "PDF'ten Metin Aktar (OCR)..." }, true, None::<&str>)?,
+            &MenuItem::with_id(app, "ocr-clipboard-image", if is_english { "OCR from Clipboard" } else { "Panodan Metin Aktar (OCR)" }, true, Some("CmdOrCtrl+Alt+V"))?,
+            &MenuItem::with_id(app, "ocr-image-file", if is_english { "OCR from Image..." } else { "Görselden Metin Aktar (OCR)..." }, true, Some("CmdOrCtrl+Alt+I"))?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "export-html", if is_english { "Export as HTML..." } else { "HTML Olarak Dışa Aktar..." }, true, Some("CmdOrCtrl+E"))?,
             &MenuItem::with_id(app, "export-pdf", if is_english { "Export as PDF..." } else { "PDF Olarak Dışa Aktar..." }, true, None::<&str>)?,
