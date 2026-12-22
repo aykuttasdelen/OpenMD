@@ -2475,6 +2475,27 @@ export const example = true
   assert.strictEqual(findMarkdownTableRange(docLines, 0), null);
   assert.strictEqual(findMarkdownTableRange(docLines, 5), null);
 
+  // Lone "|" trailing row should not be treated as a table row
+  const lonePipeLines = ['| a | b |', '| --- | --- |', '|'];
+  assert.strictEqual(findMarkdownTableRange(lonePipeLines, 2), null);
+  assert.deepStrictEqual(findMarkdownTableRange(lonePipeLines, 0), { start: 0, end: 1 });
+  assert.strictEqual(findMarkdownTableRange(['  |  ', '| --- |'], 0), null);
+  assert.strictEqual(formatGfmTable(['|', '| --- |']), null);
+  const lonePipeFormatted = formatGfmTable(lonePipeLines);
+  assert(lonePipeFormatted !== null && lonePipeFormatted.length === 2, 'formatGfmTable must safely ignore lone "|" row');
+
+  // Pipe table inside a fenced code block must not be matched
+  const fencedTableLines = [
+    '```markdown',
+    '| a | b |',
+    '| --- | --- |',
+    '| 1 | 2 |',
+    '```'
+  ];
+  assert.strictEqual(findMarkdownTableRange(fencedTableLines, 1), null);
+  assert.strictEqual(findMarkdownTableRange(fencedTableLines, 2), null);
+  assert.strictEqual(findMarkdownTableRange(fencedTableLines, 3), null);
+
   console.log('✓ tableFormatter tests passed');
 }
 

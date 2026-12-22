@@ -92,7 +92,12 @@ function runSmartListIndent(view: EditorView, direction: 'indent' | 'outdent'): 
 
   const oldCol = pos - line.from;
   const delta = res.insertText.length - (res.toCol - res.fromCol);
-  const newCol = oldCol >= res.toCol ? Math.max(res.fromCol, oldCol + delta) : oldCol;
+  const newCol =
+    oldCol >= res.toCol
+      ? Math.max(res.fromCol, oldCol + delta)
+      : oldCol >= res.fromCol
+        ? res.fromCol
+        : oldCol;
 
   view.dispatch({
     changes: {
@@ -121,7 +126,7 @@ function formatTableAtCursorInView(view: EditorView | null): boolean {
   if (!range) return false;
 
   const formatted = formatGfmTable(lines.slice(range.start, range.end + 1));
-  if (!formatted) return false;
+  if (!formatted || formatted.length === 0) return false;
 
   const fromLine = doc.line(range.start + 1);
   const toLine = doc.line(range.end + 1);
@@ -129,11 +134,12 @@ function formatTableAtCursorInView(view: EditorView | null): boolean {
 
   if (insert !== doc.sliceString(fromLine.from, toLine.to)) {
     const relLine = cursorLineIndex - range.start;
+    const safeRelLine = Math.max(0, Math.min(relLine, formatted.length - 1));
     let lineStartOffset = fromLine.from;
-    for (let i = 0; i < relLine; i++) {
+    for (let i = 0; i < safeRelLine; i++) {
       lineStartOffset += formatted[i].length + 1;
     }
-    const newCol = Math.min(pos - cursorLine.from, formatted[relLine].length);
+    const newCol = Math.min(pos - cursorLine.from, formatted[safeRelLine].length);
 
     view.dispatch({
       changes: { from: fromLine.from, to: toLine.to, insert },

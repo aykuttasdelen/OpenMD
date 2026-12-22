@@ -10,7 +10,7 @@ const FENCE_RE = /^\s{0,3}(`{3,}|~{3,})(.*)$/;
 
 /**
  * Splits a Markdown table row into trimmed cells on unescaped pipes outside
- * inline code spans. Returns null if the line contains no unescaped pipe.
+ * inline code spans. Returns null if the line contains no unescaped pipe or yields no cells.
  */
 function splitTableRow(line: string): string[] | null {
   const cells: string[] = [];
@@ -88,7 +88,7 @@ function splitTableRow(line: string): string[] | null {
     cells.pop();
   }
 
-  return cells;
+  return cells.length === 0 ? null : cells;
 }
 
 function isValidSeparatorLine(line: string): boolean {
