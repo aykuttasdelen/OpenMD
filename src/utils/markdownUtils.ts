@@ -616,9 +616,125 @@ export function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+export type ExportTemplate = 'clean' | 'academic' | 'modern';
+export type PaperSize = 'A4' | 'Letter';
+export type PageOrientation = 'portrait' | 'landscape';
+export type PageMargins = 'narrow' | 'normal' | 'wide';
+
 export interface StandaloneHTMLOptions {
   katexCss?: string;
   lang?: 'tr' | 'en';
+  exportTemplate?: ExportTemplate;
+  paperSize?: PaperSize;
+  orientation?: PageOrientation;
+  margins?: PageMargins;
+}
+
+const PAGE_MARGIN_MM: Record<PageMargins, string> = {
+  narrow: '12mm',
+  normal: '18mm',
+  wide: '26mm',
+};
+
+function getExportTemplateCss(template: ExportTemplate): string {
+  if (template === 'academic') {
+    return `
+    body {
+      font-family: Georgia, "Times New Roman", Times, serif;
+      font-size: 16px;
+      line-height: 1.75;
+      color: #111827;
+      max-width: 740px;
+    }
+    h1, h2, h3, h4, h5, h6 {
+      font-family: Georgia, "Times New Roman", Times, serif;
+      color: #0f172a;
+      font-weight: 700;
+    }
+    h1 {
+      text-align: center;
+      font-size: 2.1rem;
+      border-bottom: 2px solid #334155;
+      padding-bottom: 0.45em;
+      margin-bottom: 1em;
+    }
+    h2 {
+      font-size: 1.45rem;
+      border-bottom: 1px solid #cbd5e1;
+      padding-bottom: 0.25em;
+    }
+    p {
+      text-align: justify;
+      hyphens: auto;
+    }
+    blockquote {
+      border-left: 3px solid #475569;
+      background: #f8fafc;
+      font-style: italic;
+      border-radius: 0;
+    }
+    table {
+      border-top: 2px solid #0f172a;
+      border-bottom: 2px solid #0f172a;
+    }
+    th {
+      background: #f8fafc;
+      border-bottom: 1px solid #334155;
+    }`;
+  }
+
+  if (template === 'modern') {
+    return `
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      line-height: 1.7;
+      color: #0f172a;
+      max-width: 880px;
+    }
+    h1 {
+      font-size: 2.1rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: #ffffff;
+      background: linear-gradient(135deg, #1d4ed8 0%, #0284c7 100%);
+      padding: 18px 24px;
+      border-radius: 12px;
+      border-bottom: none;
+      box-shadow: 0 10px 25px -12px rgba(37, 99, 235, 0.45);
+    }
+    h2 {
+      color: #1e40af;
+      border-bottom: 2px solid #dbeafe;
+      padding-bottom: 0.3em;
+    }
+    blockquote {
+      border-left: 4px solid #2563eb;
+      background: #f0f9ff;
+      border-radius: 0 10px 10px 0;
+      box-shadow: 0 2px 8px rgba(37, 99, 235, 0.06);
+    }
+    .callout {
+      border-radius: 10px;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+    }
+    table {
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+    }
+    th {
+      background: #eff6ff;
+      color: #1e3a8a;
+    }`;
+  }
+
+  return `
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      line-height: 1.7;
+      color: #1e293b;
+      max-width: 860px;
+    }`;
 }
 
 export function generateStandaloneHTML(
@@ -627,10 +743,24 @@ export function generateStandaloneHTML(
   options?: StandaloneHTMLOptions
 ): string {
   const htmlLang = options?.lang === 'en' ? 'en' : 'tr';
+  const template: ExportTemplate =
+    options?.exportTemplate === 'academic' || options?.exportTemplate === 'modern'
+      ? options.exportTemplate
+      : 'clean';
+  const paper: PaperSize = options?.paperSize === 'Letter' ? 'Letter' : 'A4';
+  const orientation: PageOrientation =
+    options?.orientation === 'landscape' ? 'landscape' : 'portrait';
+  const margins: PageMargins =
+    options?.margins === 'narrow' || options?.margins === 'wide'
+      ? options.margins
+      : 'normal';
+  const marginMm = PAGE_MARGIN_MM[margins];
+
   const safeKatexCss = options?.katexCss
     ? options.katexCss.replace(/<\/style/gi, '<\\/style')
     : '';
   const katexStyleTag = safeKatexCss ? `\n  <style>\n${safeKatexCss}\n  </style>` : '';
+  const templateCss = getExportTemplateCss(template);
 
   return `<!DOCTYPE html>
 <html lang="${htmlLang}">
@@ -639,8 +769,9 @@ export function generateStandaloneHTML(
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${escapeHtml(title)}</title>${katexStyleTag}
   <style>
+    @page { size: ${paper} ${orientation}; margin: ${marginMm}; }
     body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       line-height: 1.7;
       color: #1e293b;
       background-color: #ffffff;
@@ -865,8 +996,10 @@ export function generateStandaloneHTML(
       flex-wrap: wrap;
       gap: 6px;
     }
+    h1, h2, h3, h4 { break-after: avoid; }
+    pre, blockquote, table, .callout, .mermaid-wrapper { break-inside: avoid; }${templateCss}
     @media print {
-      body { max-width: 100%; margin: 0; padding: 10mm; }
+      body { max-width: 100%; margin: 0; padding: 0; }
       .copy-code-btn { display: none !important; }
     }
   </style>

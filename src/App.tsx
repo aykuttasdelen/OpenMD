@@ -7,7 +7,7 @@ import { Editor, EditorHandle } from './components/Editor';
 import { Preview } from './components/Preview';
 import { StatusBar, StatusBarHandle } from './components/StatusBar';
 import { CommandPalette, CommandItem } from './components/CommandPalette';
-import { ExportModal } from './components/ExportModal';
+import { ExportModal, copyDocumentAsRichText } from './components/ExportModal';
 import { OCRModal } from './components/OCRModal';
 import { SettingsModal } from './components/SettingsModal';
 import { UnsavedChangesModal } from './components/UnsavedChangesModal';
@@ -167,6 +167,22 @@ export const App: React.FC = () => {
     statusBarRef.current?.setCursorPos(line, col);
   }, []);
 
+  const handleCopyRichText = useCallback(async () => {
+    if (!activeTab) return;
+    try {
+      const mode = await copyDocumentAsRichText({
+        markdownContent: activeTab.content,
+        activeFilePath: activeTab.filePath,
+        defaultDir: activeTab.filePath ? getDirname(activeTab.filePath) : tabState.defaultSavePath,
+        baseDir,
+        t,
+      });
+      pushToast(mode === 'rich' ? 'success' : 'warning', mode === 'rich' ? t('export.richTextSuccess') : t('export.richTextPlainFallback'));
+    } catch (err: any) {
+      pushToast('error', t('export.error', { error: err?.message || String(err) }));
+    }
+  }, [activeTab, baseDir, pushToast, t, tabState.defaultSavePath]);
+
   // Keep latest handlers and state in a ref so native IPC listeners register only once
   const latestHandlers = {
     handleNewFile: tabState.handleNewFile,
@@ -185,6 +201,7 @@ export const App: React.FC = () => {
     toggleZenMode,
     toggleTypewriterMode,
     toggleScrollSync,
+    handleCopyRichText,
     tabs: tabState.tabs,
     activeTabId: tabState.activeTabId,
   };
@@ -225,6 +242,11 @@ export const App: React.FC = () => {
       if (!e.shiftKey && ((e.altKey && e.key.toLowerCase() === 'z') || (e.altKey && e.code === 'KeyZ'))) {
         e.preventDefault();
         toggleZenMode();
+        return;
+      }
+      if (!e.shiftKey && e.altKey && (e.key.toLowerCase() === 'c' || e.code === 'KeyC')) {
+        e.preventDefault();
+        void handleCopyRichText();
         return;
       }
       if (e.key === ',') {
@@ -272,7 +294,7 @@ export const App: React.FC = () => {
     tabState.activeTabId, tabState.handleNewFile, tabState.handleOpenFile,
     workspace.handleOpenFolder, tabState.handleSaveFile, tabState.handleCloseTab,
     handleInsertFormat, history.openHistoryModal, handleZoomIn, handleZoomOut,
-    handleResetZoom, toggleZenMode, setZenMode,
+    handleResetZoom, toggleZenMode, setZenMode, handleCopyRichText,
   ]);
 
   // Electron Native Menu Command Dispatcher
@@ -310,6 +332,7 @@ export const App: React.FC = () => {
         'toggle-zen-mode': h.toggleZenMode,
         'toggle-typewriter-mode': h.toggleTypewriterMode,
         'toggle-scroll-sync': h.toggleScrollSync,
+        'copy-rich-text': () => { void h.handleCopyRichText(); },
       };
       if (simpleActions[cmd]) {
         simpleActions[cmd]();
@@ -367,6 +390,7 @@ export const App: React.FC = () => {
     { id: 'cmd-export', title: t('command.export'), shortcut: 'Cmd+E', icon: <Share2 size={16} />, action: () => setExportModalOpen(true) },
     { id: 'cmd-ocr-pdf', title: t('command.ocr'), icon: <ScanText size={16} />, action: () => { setOcrInitialPdfPath(null); setOcrModalOpen(true); } },
     { id: 'cmd-copy-md', title: t('command.copyMarkdown'), icon: <Copy size={16} />, action: () => { if (activeTab) navigator.clipboard.writeText(activeTab.content); } },
+    { id: 'cmd-copy-rich-text', title: t('command.copyRichText'), shortcut: 'Cmd+Alt+C', icon: <Copy size={16} />, action: () => { void handleCopyRichText(); } },
     { id: 'cmd-sidebar', title: t('command.sidebar'), shortcut: 'Cmd+\\', icon: <SidebarIcon size={16} />, action: () => setSidebarOpen(prev => !prev) },
     { id: 'cmd-editor-view', title: t('command.editorOnly'), shortcut: 'Cmd+1', icon: <FileEdit size={16} />, action: () => setViewMode('editor') },
     { id: 'cmd-split-view', title: t('command.splitView'), shortcut: 'Cmd+2', icon: <Columns2 size={16} />, action: () => setViewMode('split') },
@@ -386,7 +410,7 @@ export const App: React.FC = () => {
     workspace.handleCloseWorkspace, tabState.handleSaveFile, tabState.autoSaveEnabled,
     tabState.setAutoSaveEnabled, activeTab, resolvedTheme, toggleTheme,
     handleZoomIn, handleZoomOut, handleResetZoom, toggleZenMode, toggleTypewriterMode,
-    toggleScrollSync, history.openHistoryModal,
+    toggleScrollSync, history.openHistoryModal, handleCopyRichText,
   ]);
 
   return (

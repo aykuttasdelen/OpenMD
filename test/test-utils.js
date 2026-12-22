@@ -25,6 +25,10 @@ import {
   parseRelativeMarkdownLink,
   isPathInsideDir
 } from '../src/utils/markdownUtils.ts';
+import {
+  buildRichTextPayload,
+  copyRichTextToClipboard
+} from '../src/utils/richTextCopy.ts';
 import { renderMarkdownForExport } from '../src/utils/exportRenderer.ts';
 import { parseFrontmatter } from '../src/utils/frontmatterUtils.ts';
 import { preprocessMdxForPreview } from '../src/utils/mdxUtils.ts';
@@ -2710,6 +2714,179 @@ export const example = true
   }
 
   console.log('✓ Phase 2 Task 4 source-contract tests passed');
+}
+
+// Test 43: Phase 2 Task 5 - Templated HTML Pagination & Rich Text Copy
+{
+  const defaultDoc = generateStandaloneHTML('Default Doc', '<h1>Title</h1><p>Body</p>');
+  const cleanDoc = generateStandaloneHTML('Clean Doc', '<h1>Title</h1><p>Body</p>', {
+    exportTemplate: 'clean',
+    paperSize: 'A4',
+    orientation: 'portrait',
+    margins: 'normal',
+  });
+  const academicDoc = generateStandaloneHTML('Academic Doc', '<h1>Title</h1><p>Body</p>', {
+    exportTemplate: 'academic',
+    paperSize: 'Letter',
+    orientation: 'landscape',
+    margins: 'narrow',
+  });
+  const modernDoc = generateStandaloneHTML('Modern Doc', '<h1>Title</h1><p>Body</p>', {
+    exportTemplate: 'modern',
+    paperSize: 'A4',
+    orientation: 'portrait',
+    margins: 'wide',
+  });
+
+  // Default @page & break rules
+  assert(defaultDoc.includes('@page { size: A4 portrait; margin: 18mm; }'), 'Default @page must be A4 portrait 18mm');
+  assert(academicDoc.includes('@page { size: Letter landscape; margin: 12mm; }'), 'Academic custom @page must emit Letter landscape 12mm');
+  assert(modernDoc.includes('@page { size: A4 portrait; margin: 26mm; }'), 'Wide margin must emit 26mm');
+  assert(defaultDoc.includes('break-after: avoid;'), 'Must include break-after: avoid for headings');
+  assert(defaultDoc.includes('break-inside: avoid;'), 'Must include break-inside: avoid for blocks');
+
+  // Distinct template CSS & offline guard
+  assert.notStrictEqual(cleanDoc, academicDoc, 'Clean and Academic templates must emit distinct HTML/CSS');
+  assert.notStrictEqual(academicDoc, modernDoc, 'Academic and Modern templates must emit distinct HTML/CSS');
+  assert.notStrictEqual(cleanDoc, modernDoc, 'Clean and Modern templates must emit distinct HTML/CSS');
+  assert(academicDoc.includes('Georgia') && academicDoc.includes('text-align: center') && academicDoc.includes('text-align: justify'), 'Academic template must use Georgia serif, centered h1, and justified paragraphs');
+  assert(modernDoc.includes('linear-gradient') || modernDoc.includes('box-shadow'), 'Modern template must include elevated/accent styling');
+  for (const doc of [defaultDoc, cleanDoc, academicDoc, modernDoc]) {
+    assert(!/fonts\.googleapis\.com|cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com/i.test(doc), 'Standalone HTML must contain zero external CDN hosts');
+  }
+
+  // buildRichTextPayload XSS stripping & preservation
+  const dirtyHtml = `
+    <h1>Hello</h1>
+    <p>Text with <strong>bold</strong> and <code>onclick=safeText</code></p>
+    <script>alert(1)</script>
+    <SCRIPT src="evil.js"></SCRIPT>
+    <scr<script>ipt>alert(2)</script>
+    <style>body { display: none; }</style>
+    <iframe src="https://evil.test"></iframe>
+    <object data="evil.swf"></object>
+    <embed src="evil.swf">
+    <p onclick="alert(1)" ONMOUSEOVER='alert(2)' onload=alert(3)>Click</p>
+    <a href="https://example.com" onclick="evil()">Good Link</a>
+    <a href="  \tJaVaScRiPt:alert(1)">Bad Link 1</a>
+    <a href="java&#x09;script:alert(2)">Bad Link 2</a>
+    <a href="&#106;avascript:alert(3)">Bad Link 3</a>
+    <a href="vbscript:msgbox(1)">Bad Link 4</a>
+    <a href="data:text/html,<script>alert(1)</script>">Bad Link 5</a>
+    <img src="data:image/png;base64,AAA" onerror="alert(1)" alt="safe">
+    <img src="javascript:alert(1)" alt="bad-img">
+    <svg viewBox="0 0 10 10" onload="alert(1)"><rect width="10" height="10"/></svg>
+    <script>unclosed_tail()
+  `;
+  const mdSource = '# Hello\n\nText with **bold**';
+  const payload = buildRichTextPayload(dirtyHtml, mdSource);
+
+  assert.strictEqual(payload.text, mdSource, 'RichTextPayload.text must preserve source markdown');
+  assert(payload.html.includes('<h1>Hello</h1>'), 'Safe heading must be preserved');
+  assert(payload.html.includes('<strong>bold</strong>'), 'Safe inline tags must be preserved');
+  assert(payload.html.includes('<code>onclick=safeText</code>'), 'Plain text inside tags must not be corrupted');
+  assert(payload.html.includes('href="https://example.com"'), 'Safe https href must be preserved');
+  assert(payload.html.includes('src="data:image/png;base64,AAA"'), 'Safe data:image src must be preserved');
+  assert(payload.html.includes('<svg viewBox="0 0 10 10"'), 'Safe SVG must be preserved');
+  assert(!/<script\b/i.test(payload.html) && !payload.html.includes('unclosed_tail'), 'All script tags including unclosed/nested must be stripped');
+  assert(!/<style\b|<iframe\b|<object\b|<embed\b/i.test(payload.html), 'style/iframe/object/embed tags must be stripped');
+  assert(!/\bon(?:click|mouseover|load|error)\s*=/i.test((payload.html.match(/<[^>]+>/g) || []).join(' ')), 'Inline event handler attributes must be stripped from HTML tags');
+  assert(!payload.html.includes('alert('), 'Event handler payloads must be stripped');
+  assert(!/javascript:|vbscript:|data:text\/html/i.test(payload.html), 'Dangerous URL schemes must be stripped');
+
+  // copyRichTextToClipboard rich + fallback behavior
+  const origClipboardItem = globalThis.ClipboardItem;
+  const origNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    let writtenItems = null;
+    let writtenText = null;
+    class MockClipboardItem {
+      constructor(data) {
+        this.data = data;
+      }
+    }
+    globalThis.ClipboardItem = MockClipboardItem;
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        clipboard: {
+          write: async (items) => { writtenItems = items; },
+          writeText: async (txt) => { writtenText = txt; },
+        },
+      },
+    });
+    const modeRich = await copyRichTextToClipboard({ html: '<p>Hi</p>', text: 'Hi' });
+    assert.strictEqual(modeRich, 'rich', 'Should return rich when ClipboardItem & clipboard.write succeed');
+    assert(Array.isArray(writtenItems) && writtenItems.length === 1, 'Should pass ClipboardItem array to clipboard.write');
+    assert(writtenItems[0].data['text/html'] && writtenItems[0].data['text/plain'], 'ClipboardItem must include text/html and text/plain blobs');
+
+    // Fallback when ClipboardItem is unavailable
+    globalThis.ClipboardItem = undefined;
+    const modePlain = await copyRichTextToClipboard({ html: '<p>Hi</p>', text: 'Hi' });
+    assert.strictEqual(modePlain, 'plain', 'Should fall back to plain when ClipboardItem is unavailable');
+    assert.strictEqual(writtenText, 'Hi', 'Fallback must write plain text via writeText');
+
+    // Fallback when clipboard.write rejects
+    globalThis.ClipboardItem = MockClipboardItem;
+    writtenText = null;
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        clipboard: {
+          write: async () => { throw new Error('NotSupportedError'); },
+          writeText: async (txt) => { writtenText = txt; },
+        },
+      },
+    });
+    const modeFallbackOnError = await copyRichTextToClipboard({ html: '<p>Hi</p>', text: 'Hi' });
+    assert.strictEqual(modeFallbackOnError, 'plain', 'Should fall back to plain when clipboard.write throws');
+    assert.strictEqual(writtenText, 'Hi', 'Fallback on error must write plain text');
+  } finally {
+    globalThis.ClipboardItem = origClipboardItem;
+    if (origNavigatorDesc) {
+      Object.defineProperty(globalThis, 'navigator', origNavigatorDesc);
+    }
+  }
+
+  // TR/EN i18n parity for Task 5 keys
+  const requiredTask5Keys = [
+    'export.templateLabel',
+    'export.templateClean',
+    'export.templateAcademic',
+    'export.templateModern',
+    'export.paperSizeLabel',
+    'export.paperA4',
+    'export.paperLetter',
+    'export.orientationLabel',
+    'export.orientationPortrait',
+    'export.orientationLandscape',
+    'export.marginsLabel',
+    'export.marginsNarrow',
+    'export.marginsNormal',
+    'export.marginsWide',
+    'export.copyRichText',
+    'export.richTextSuccess',
+    'export.richTextPlainFallback',
+    'command.copyRichText',
+  ];
+  for (const key of requiredTask5Keys) {
+    assert(translations.tr[key]?.length > 0, `Turkish key "${key}" must exist`);
+    assert(translations.en[key]?.length > 0, `English key "${key}" must exist`);
+  }
+
+  // Source contracts
+  const markdownUtilsSource = await fs.readFile(path.resolve('src/utils/markdownUtils.ts'), 'utf-8');
+  const richTextCopySource = await fs.readFile(path.resolve('src/utils/richTextCopy.ts'), 'utf-8');
+  const exportModalSource = await fs.readFile(path.resolve('src/components/ExportModal.tsx'), 'utf-8');
+  assert(!markdownUtilsSource.includes('exportRenderer') && !markdownUtilsSource.includes('?raw'), 'markdownUtils.ts must remain pure');
+  assert(!richTextCopySource.includes('exportRenderer') && !richTextCopySource.includes('?raw'), 'richTextCopy.ts must remain pure');
+  assert(!/import\s+[^'"]*exportRenderer/.test(exportModalSource), 'ExportModal.tsx must not statically import exportRenderer');
+  assert(!/import\s+[^'"]*exportRenderer/.test(appSource), 'App.tsx must not statically import exportRenderer');
+  assert(appSource.includes("'copy-rich-text'"), 'App.tsx must handle copy-rich-text menu command');
+  assert(appSource.includes("e.code === 'KeyC'") && appSource.includes('e.altKey'), 'App.tsx must bind Cmd+Alt+C web fallback with e.code === KeyC for macOS');
+  assert(appSource.split(/\r?\n/).length < 700, `App.tsx must remain < 700 lines, found ${appSource.split(/\r?\n/).length}`);
+
+  console.log('✓ Phase 2 Task 5 HTML pagination templates & Rich Text Copy tests passed');
 }
 
 console.log('\nAll automated tests passed successfully! 🎉');
