@@ -28,6 +28,12 @@ import {
 import { renderMarkdownForExport } from '../src/utils/exportRenderer.ts';
 import { parseFrontmatter } from '../src/utils/frontmatterUtils.ts';
 import { preprocessMdxForPreview } from '../src/utils/mdxUtils.ts';
+import { splitMarkdownBlocks } from '../src/utils/previewBlocks.ts';
+import {
+  mapLineToPreviewScrollTop,
+  mapPreviewScrollTopToLine,
+  createScrollSyncGuard
+} from '../src/utils/scrollSync.ts';
 
 console.log('--- Testing Markdown Utilities ---');
 
@@ -1848,6 +1854,255 @@ export const example = true
   assert.strictEqual(isPathInsideDir('/ws/docs/a.md', ''), false, 'Empty base must return false');
 
   console.log('✓ isPathInsideDir helper test passed');
+}
+
+// Test 36: Phase 2 Task 1 - splitMarkdownBlocks (previewBlocks.ts)
+{
+  // 1. Empty / whitespace-only
+  const emptyRes = splitMarkdownBlocks('   \n\n  ');
+  assert.deepStrictEqual(emptyRes.blocks, [], 'Whitespace-only input must yield empty blocks');
+  assert.strictEqual(emptyRes.sharedDefs, '', 'Whitespace-only input must yield empty sharedDefs');
+
+  // 2. Fenced code blocks (``` and ~~~, nested fences, blank lines inside, fake headings/math/defs inside)
+  const fenceDoc = [
+    '```ts',
+    '# Not a heading',
+    '',
+    '$$notMath$$',
+    '[notref]: https://ignored.example',
+    '```',
+    '',
+    '````markdown',
+    '```',
+    'nested fence',
+    '```',
+    '````',
+    '',
+    '~~~python',
+    '# python comment',
+    '',
+    'print(1)',
+    '~~~'
+  ].join('\n');
+  const fenceRes = splitMarkdownBlocks(fenceDoc);
+  assert.strictEqual(fenceRes.blocks.length, 3, 'Three fenced code blocks should produce 3 intact blocks');
+  assert.strictEqual(fenceRes.sharedDefs, '', 'Fake ref def inside fence must NOT enter sharedDefs');
+  assert.deepStrictEqual(
+    fenceRes.blocks.map((b) => b.headingSlugs),
+    [[], [], []],
+    'Fake # headings inside fences must NOT produce headingSlugs'
+  );
+  assert(fenceRes.blocks[0].markdown.includes('\n\n$$notMath$$'), 'Blank lines inside ``` fence must stay in same block');
+  assert(fenceRes.blocks[1].markdown.includes('nested fence'), '4-backtick nested fence must stay in one block');
+  assert(fenceRes.blocks[2].markdown.includes('print(1)'), '~~~ fence with blank line must stay in one block');
+
+  // 3. Display math blocks (multi-line with blank lines + single-line)
+  const mathDoc = [
+    '$$',
+    'a = b + c',
+    '',
+    'd = e + f',
+    '$$',
+    '',
+    '$$x^2 + y^2 = z^2$$'
+  ].join('\n');
+  const mathRes = splitMarkdownBlocks(mathDoc);
+  assert.strictEqual(mathRes.blocks.length, 2, 'Multi-line math and single-line math should be 2 blocks');
+  assert(mathRes.blocks[0].markdown.includes('a = b + c\n\nd = e + f'), 'Multi-line math block must keep blank lines intact');
+  assert.strictEqual(mathRes.blocks[1].markdown, '$$x^2 + y^2 = z^2$$');
+
+  // 4. GFM table, loose/nested list, and blockquote
+  const compositeDoc = [
+    '| Name | Role |',
+    '| :--- | ---: |',
+    '| Ada | Dev |',
+    '| Grace | Arch |',
+    '',
+    '1. First item',
+    '   continuation line',
+    '',
+    '   - Nested bullet',
+    '   - [x] Nested task',
+    '',
+    '2. Second item',
+    '',
+    '> Quote line 1',
+    '> Quote line 2'
+  ].join('\n');
+  const compRes = splitMarkdownBlocks(compositeDoc);
+  assert.strictEqual(compRes.blocks.length, 3, 'Table, loose/nested list, and blockquote should be 3 blocks');
+  assert(compRes.blocks[0].markdown.includes('| Grace | Arch |'), 'GFM table must stay in one block');
+  assert(compRes.blocks[1].markdown.includes('2. Second item') && compRes.blocks[1].markdown.includes('- [x] Nested task'), 'Loose nested list must stay in one block');
+  assert(compRes.blocks[2].markdown.includes('> Quote line 1\n> Quote line 2'), 'Blockquote must stay in one block');
+
+  // 5. Multi-line MDX import/export & JSX tags + malformed fallback
+  const mdxBlocksDoc = [
+    "import {\n  Chart,\n  Badge\n} from './ui';",
+    '',
+    'export const meta = {\n  title: "MDX"\n};',
+    '',
+    '<Callout\n  type="info"\n  title="Hi"\n>',
+    'Body inside callout',
+    '</Callout>',
+    '',
+    '<BrokenTag\n  prop="unclosed"',
+    '',
+    '# After Broken Tag'
+  ].join('\n');
+  const mdxBlocksRes = splitMarkdownBlocks(mdxBlocksDoc);
+  assert(mdxBlocksRes.blocks[0].markdown.includes("from './ui';"), 'Multi-line import must stay in one block');
+  assert(mdxBlocksRes.blocks[1].markdown.includes('title: "MDX"'), 'Multi-line export must stay in one block');
+  assert(mdxBlocksRes.blocks[2].markdown.includes('type="info"') && mdxBlocksRes.blocks[2].markdown.includes('title="Hi"'), 'Multi-line JSX opening tag must stay together');
+  const lastBlock = mdxBlocksRes.blocks[mdxBlocksRes.blocks.length - 1];
+  assert.strictEqual(lastBlock.markdown, '# After Broken Tag', 'Malformed unclosed JSX tag must not swallow subsequent heading');
+
+  // 6. Exact 1-based startLine/endLine with lineOffset and CRLF
+  const offsetDoc = 'Line A\r\nLine B\r\n\r\n# Heading 1\r\n';
+  const offsetRes = splitMarkdownBlocks(offsetDoc, 5);
+  assert.strictEqual(offsetRes.blocks.length, 2);
+  assert.strictEqual(offsetRes.blocks[0].startLine, 6);
+  assert.strictEqual(offsetRes.blocks[0].endLine, 7);
+  assert.strictEqual(offsetRes.blocks[1].startLine, 9);
+  assert.strictEqual(offsetRes.blocks[1].endLine, 9);
+
+  // 7. Unique cross-block headingSlugs
+  const headingDoc = '# Intro\n\nText one\n\n## Intro\n\n### Intro';
+  const headingRes = splitMarkdownBlocks(headingDoc);
+  assert.deepStrictEqual(headingRes.blocks[0].headingSlugs, ['intro']);
+  assert.deepStrictEqual(headingRes.blocks[2].headingSlugs, ['intro-1']);
+  assert.deepStrictEqual(headingRes.blocks[3].headingSlugs, ['intro-2']);
+
+  // 8. Reference link definitions & footnote definitions: sharedDefs + selective block propagation
+  const refDoc = [
+    'Unrelated paragraph with no refs.',
+    '',
+    'Paragraph using [OpenMD][omd] and a footnote[^fn1].',
+    '',
+    'Shortcut [omd] link here.',
+    '',
+    '[omd]: https://openmd.example "OpenMD"',
+    '[unused]: https://unused.example',
+    '[^fn1]: Footnote detail line 1',
+    '    Footnote continuation line 2'
+  ].join('\n');
+  const refRes = splitMarkdownBlocks(refDoc);
+  assert(refRes.sharedDefs.includes('[omd]: https://openmd.example'), 'sharedDefs must include ref-link definition');
+  assert(refRes.sharedDefs.includes('[unused]: https://unused.example'), 'sharedDefs must include unused ref-link definition');
+  assert(refRes.sharedDefs.includes('[^fn1]: Footnote detail line 1'), 'sharedDefs must include footnote definition');
+  assert.strictEqual(
+    refRes.blocks[0].markdown,
+    'Unrelated paragraph with no refs.',
+    'Non-referencing block must NOT have unrelated definitions appended'
+  );
+  assert(
+    refRes.blocks[1].markdown.includes('[omd]: https://openmd.example') &&
+      refRes.blocks[1].markdown.includes('[^fn1]: Footnote detail line 1') &&
+      refRes.blocks[1].markdown.includes('Footnote continuation line 2') &&
+      !refRes.blocks[1].markdown.includes('[unused]:'),
+    'Referencing block must append only matching ref-link and footnote definitions'
+  );
+  assert(
+    refRes.blocks[2].markdown.includes('[omd]: https://openmd.example') &&
+      !refRes.blocks[2].markdown.includes('[^fn1]:'),
+    'Shortcut ref-link block must append only [omd] definition'
+  );
+
+  // 9. Distinct keys for identical repeated blocks
+  const dupDoc = 'Same block\n\nDifferent block\n\nSame block';
+  const dupRes = splitMarkdownBlocks(dupDoc);
+  assert.strictEqual(dupRes.blocks.length, 3);
+  assert.notStrictEqual(dupRes.blocks[0].key, dupRes.blocks[2].key, 'Identical repeated blocks must receive distinct non-colliding keys');
+
+  // 10. 500 KB synthetic Markdown benchmark (< 50 ms)
+  const chunk = [
+    '## Section Heading',
+    '',
+    'This is a realistic paragraph with **bold**, *italic*, `inline code`, and [a link](https://example.com).',
+    '',
+    '```ts',
+    'export function add(a: number, b: number): number {',
+    '  return a + b;',
+    '}',
+    '```',
+    '',
+    '| Col A | Col B |',
+    '| --- | --- |',
+    '| 1 | 2 |',
+    '',
+    '- Item one',
+    '- Item two',
+    ''
+  ].join('\n');
+  const repeatCount = Math.ceil((500 * 1024) / Buffer.byteLength(chunk, 'utf-8'));
+  const largeDoc = Array.from({ length: repeatCount }, (_, idx) => chunk.replace('## Section Heading', `## Section Heading ${idx}`)).join('\n');
+  assert(Buffer.byteLength(largeDoc, 'utf-8') >= 500 * 1024, 'Benchmark doc must be at least 500 KB');
+
+  // Warmup once, then measure full split + simulated single-block edit
+  splitMarkdownBlocks(largeDoc);
+  const fullStart = performance.now();
+  const largeRes = splitMarkdownBlocks(largeDoc);
+  const fullMs = performance.now() - fullStart;
+
+  const editedSingleSlice = largeRes.blocks[Math.floor(largeRes.blocks.length / 2)].markdown + ' updated';
+  const singleStart = performance.now();
+  const singleRes = splitMarkdownBlocks(editedSingleSlice, 100);
+  const singleMs = performance.now() - singleStart;
+
+  console.log(`Benchmark 500 KB full split: ${fullMs.toFixed(2)} ms (${largeRes.blocks.length} blocks), single-block update: ${singleMs.toFixed(2)} ms`);
+  assert(fullMs < 50, `500 KB full split must complete in < 50 ms, took ${fullMs.toFixed(2)} ms`);
+  assert(singleMs < 16, `Single-block update must complete in < 16 ms, took ${singleMs.toFixed(2)} ms`);
+  assert.strictEqual(singleRes.blocks.length, 1);
+
+  console.log('✓ previewBlocks splitMarkdownBlocks tests passed');
+}
+
+// Test 37: Phase 2 Task 1 - scrollSync.ts
+{
+  const emptyTop = mapLineToPreviewScrollTop(10, [], 600, 1200);
+  assert.strictEqual(emptyTop, 0, 'Empty anchors must map to 0');
+  assert.strictEqual(mapPreviewScrollTopToLine(300, []), 1, 'Empty anchors must map scrollTop to line 1');
+
+  const anchors = [
+    { startLine: 5, endLine: 10, offsetTop: 100, height: 200 },
+    { startLine: 15, endLine: 25, offsetTop: 400, height: 300 },
+    { startLine: 30, endLine: 40, offsetTop: 800, height: 400 }
+  ];
+
+  // Before first anchor (lines 1..5 -> offsetTop 0..100)
+  assert.strictEqual(mapLineToPreviewScrollTop(1, anchors, 500, 900), 0);
+  assert.strictEqual(mapLineToPreviewScrollTop(3, anchors, 500, 900), 50);
+
+  // Inside block 1 (line 5..10 -> 100..300)
+  assert.strictEqual(mapLineToPreviewScrollTop(5, anchors, 500, 900), 100);
+  assert.strictEqual(mapLineToPreviewScrollTop(7.5, anchors, 500, 900), 200);
+  assert.strictEqual(mapLineToPreviewScrollTop(10, anchors, 500, 900), 300);
+
+  // Across gap (line 10..15 -> 300..400)
+  assert.strictEqual(mapLineToPreviewScrollTop(12.5, anchors, 500, 900), 350);
+
+  // Clamped to [0, maxScrollTop]
+  assert.strictEqual(mapLineToPreviewScrollTop(40, anchors, 500, 900), 900);
+  assert.strictEqual(mapLineToPreviewScrollTop(10, anchors, 500, 0), 0);
+
+  // Reverse mapping: scrollTop -> fractional 1-based line (>= 1)
+  assert.strictEqual(mapPreviewScrollTopToLine(0, anchors), 1);
+  assert.strictEqual(mapPreviewScrollTopToLine(50, anchors), 3);
+  assert.strictEqual(mapPreviewScrollTopToLine(200, anchors), 7.5);
+  assert.strictEqual(mapPreviewScrollTopToLine(350, anchors), 12.5);
+  assert.strictEqual(mapPreviewScrollTopToLine(1500, anchors), 40);
+
+  // ScrollSyncGuard cooldown behavior
+  const guard = createScrollSyncGuard(150);
+  assert.strictEqual(guard.claim('editor', 1000), true, 'Initial editor claim should succeed');
+  assert.strictEqual(guard.claim('editor', 1050), true, 'Same-source editor claim during cooldown should succeed');
+  assert.strictEqual(guard.claim('preview', 1100), false, 'Opposite source during cooldown must be blocked');
+  assert.strictEqual(guard.claim('preview', 1199), false, 'Opposite source 1ms before cooldown end must be blocked');
+  assert.strictEqual(guard.claim('preview', 1200), true, 'Opposite source at cooldown expiry must succeed');
+  assert.strictEqual(guard.claim('editor', 1250), false, 'Original source must now be blocked by preview cooldown');
+  guard.reset();
+  assert.strictEqual(guard.claim('editor', 1260), true, 'After reset, opposite source must immediately succeed');
+
+  console.log('✓ scrollSync tests passed');
 }
 
 console.log('\nAll automated tests passed successfully! 🎉');
