@@ -3,7 +3,6 @@ export interface RichTextPayload {
   text: string;
 }
 
-const TAG_RE = /<\/?[a-zA-Z](?:[^"'<>]|"[^"]*"|'[^']*')*>|<\/?[a-zA-Z][^<>]*>/g;
 const EVENT_HANDLER_RE =
   /\s*\bon[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|`[^`]*`|[^\s"'=<>`]+|"[^">]*|'[^'>]*|`[^`>]*)/gi;
 const HREF_SRC_ATTR_RE =
@@ -84,6 +83,88 @@ function sanitizeTag(tag: string): string {
   return result;
 }
 
+function isTagStart(html: string, index: number): boolean {
+  let pos = index + 1;
+  if (html[pos] === '/') {
+    pos++;
+  }
+  if (pos >= html.length) {
+    return false;
+  }
+  const code = html.charCodeAt(pos);
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+/**
+ * Linear O(N) quote-aware HTML tag scanner replacing regex-based tag matching
+ * so quoted `>` characters and unbalanced quotes cannot backtrack or truncate tags.
+ */
+function sanitizeHtmlTags(html: string): string {
+  const parts: string[] = [];
+  const missingQuote: { '"': boolean; "'": boolean } = { '"': false, "'": false };
+  let cursor = 0;
+  let i = 0;
+
+  while (i < html.length) {
+    const lt = html.indexOf('<', i);
+    if (lt === -1) {
+      break;
+    }
+
+    if (!isTagStart(html, lt)) {
+      i = lt + 1;
+      continue;
+    }
+
+    let j = lt + 1;
+    if (html[j] === '/') {
+      j++;
+    }
+    j++;
+
+    let tagEnd = -1;
+    while (j < html.length) {
+      const ch = html[j];
+      if (ch === '"' || ch === "'") {
+        if (!missingQuote[ch]) {
+          const closeQuote = html.indexOf(ch, j + 1);
+          if (closeQuote !== -1) {
+            j = closeQuote + 1;
+            continue;
+          }
+          missingQuote[ch] = true;
+        }
+        j++;
+        continue;
+      }
+      if (ch === '>') {
+        tagEnd = j;
+        break;
+      }
+      j++;
+    }
+
+    if (tagEnd === -1) {
+      break;
+    }
+
+    if (lt > cursor) {
+      parts.push(html.slice(cursor, lt));
+    }
+    parts.push(sanitizeTag(html.slice(lt, tagEnd + 1)));
+    cursor = tagEnd + 1;
+    i = cursor;
+  }
+
+  if (cursor === 0) {
+    return html;
+  }
+  if (cursor < html.length) {
+    parts.push(html.slice(cursor));
+  }
+  return parts.join('');
+}
+
 function sanitizeHtml(html: string): string {
   let current = html || '';
   let previous: string;
@@ -114,7 +195,7 @@ function sanitizeHtml(html: string): string {
     }
   } while (current !== previous);
 
-  return current.replace(TAG_RE, sanitizeTag);
+  return sanitizeHtmlTags(current);
 }
 
 /**

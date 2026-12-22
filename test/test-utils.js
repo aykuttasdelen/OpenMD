@@ -2807,6 +2807,22 @@ export const example = true
   assert(!/data:text(?:\/|&sol;)html/i.test(solEntityPayload.html), '&sol; entity in data:text&sol;html must be normalized and stripped');
   assert(!/<script\b/i.test(solEntityPayload.html), 'Nested script inside data:text&sol;html must be stripped');
 
+  // Regression tests for quote-aware O(N) tag scanner (mixed quoted '>' + unbalanced quotes)
+  const quotedGtUnbalancedTitlePayload = buildRichTextPayload('<img alt="a>b" src="x" onerror="alert(1)" title="y>', 'img');
+  assert(!/\bonerror\s*=/i.test(quotedGtUnbalancedTitlePayload.html), 'Tag with quoted > and unbalanced trailing quote must strip onerror=');
+  assert(!quotedGtUnbalancedTitlePayload.html.includes('alert('), 'Tag with quoted > and unbalanced trailing quote must strip alert(1)');
+
+  const quotedGtUnbalancedSrcPayload = buildRichTextPayload('<img title="a>b" src=x" onerror=alert(1)>', 'img');
+  assert(!/\bonerror\s*=/i.test(quotedGtUnbalancedSrcPayload.html), 'Tag with quoted > and unbalanced src quote must strip onerror=');
+  assert(!quotedGtUnbalancedSrcPayload.html.includes('alert('), 'Tag with quoted > and unbalanced src quote must strip alert(1)');
+
+  const quotedGtValidLinkPayload = buildRichTextPayload('<a href="https://example.com" title="a>b">ok</a>', 'ok');
+  assert.strictEqual(
+    quotedGtValidLinkPayload.html,
+    '<a href="https://example.com" title="a>b">ok</a>',
+    'Valid tag containing > inside quoted attribute must be preserved'
+  );
+
   // copyRichTextToClipboard rich + fallback behavior
   const origClipboardItem = globalThis.ClipboardItem;
   const origNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
