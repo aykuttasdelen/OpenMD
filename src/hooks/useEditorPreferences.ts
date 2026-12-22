@@ -76,6 +76,20 @@ function readLineHeight(): number {
   return Math.max(1.4, Math.min(2.0, Math.round(parsed * 100) / 100));
 }
 
+function readSplitRatio(): number {
+  const raw = readStorage(STORAGE_KEYS.SPLIT_RATIO);
+  const parsed = raw ? Number.parseFloat(raw) : 50;
+  if (!Number.isFinite(parsed)) return 50;
+  return Math.max(20, Math.min(80, parsed));
+}
+
+function readSidebarWidth(): number {
+  const raw = readStorage(STORAGE_KEYS.SIDEBAR_WIDTH);
+  const parsed = raw ? Number.parseInt(raw, 10) : 260;
+  if (!Number.isFinite(parsed)) return 260;
+  return Math.max(180, Math.min(500, parsed));
+}
+
 function getInitialSystemDark(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
   return window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -99,14 +113,8 @@ export function useEditorPreferences(options?: UseEditorPreferencesOptions) {
     () => readStorage(STORAGE_KEYS.TYPEWRITER_MODE) === 'true'
   );
   const [zenMode, setZenMode] = useState<boolean>(false);
-  const [splitRatio, setSplitRatio] = useState<number>(() => {
-    const saved = readStorage(STORAGE_KEYS.SPLIT_RATIO);
-    return saved ? parseFloat(saved) : 50;
-  });
-  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
-    const saved = readStorage(STORAGE_KEYS.SIDEBAR_WIDTH);
-    return saved ? parseInt(saved, 10) : 260;
-  });
+  const [splitRatio, setSplitRatio] = useState<number>(readSplitRatio);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(readSidebarWidth);
   const [dragTarget, setDragTarget] = useState<'split' | 'sidebar' | null>(null);
   const splitRatioRef = useRef(splitRatio);
   splitRatioRef.current = splitRatio;
@@ -205,6 +213,7 @@ export function useEditorPreferences(options?: UseEditorPreferencesOptions) {
   const setFontSize = useCallback((next: number | ((prev: number) => number)) => {
     setFontSizeState((prev) => {
       const raw = typeof next === 'function' ? next(prev) : next;
+      if (!Number.isFinite(raw)) return prev;
       return Math.max(11, Math.min(28, raw));
     });
   }, []);

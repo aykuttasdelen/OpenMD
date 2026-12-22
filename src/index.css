@@ -2484,7 +2484,7 @@ body.is-resizing iframe {
 
 .zen-exit-pill {
   position: fixed;
-  top: 12px;
+  top: 58px;
   right: 16px;
   z-index: 55;
   display: inline-flex;

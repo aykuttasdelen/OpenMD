@@ -2654,6 +2654,21 @@ export const example = true
   ]) {
     assert(indexCssSource.includes(token), `src/index.css must include ${token}`);
   }
+  const zenPillMatch = indexCssSource.match(/\.zen-exit-pill\s*\{([^}]+)\}/);
+  assert(zenPillMatch, 'src/index.css must define .zen-exit-pill rule');
+  const zenTopMatch = zenPillMatch[1].match(/\btop:\s*(\d+)px\s*;/);
+  assert(
+    zenTopMatch && Number(zenTopMatch[1]) >= 48,
+    `.zen-exit-pill top must be >= 48px (below --titlebar-height), found ${zenTopMatch ? zenTopMatch[0] : 'none'}`
+  );
+  assert(
+    prefsSource.includes('function readSplitRatio') &&
+      prefsSource.includes('function readSidebarWidth') &&
+      /readSplitRatio[\s\S]*?Number\.isFinite[\s\S]*?Math\.max\(20,\s*Math\.min\(80/.test(prefsSource) &&
+      /readSidebarWidth[\s\S]*?Number\.isFinite[\s\S]*?Math\.max\(180,\s*Math\.min\(500/.test(prefsSource) &&
+      /setFontSize[\s\S]*?Number\.isFinite\(raw\)/.test(prefsSource),
+    'useEditorPreferences.ts must validate and clamp splitRatio (20..80), sidebarWidth (180..500), and setFontSize with Number.isFinite'
+  );
 
   // menu.rs contracts
   assert(/"toggle-zen-mode"[\s\S]*?Some\("CmdOrCtrl\+Alt\+Z"\)/.test(menuRsSource), 'menu.rs must bind toggle-zen-mode to CmdOrCtrl+Alt+Z');
