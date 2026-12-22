@@ -1,9 +1,16 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Command;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::process::{ChildStderr, Command};
+
+pub const MAX_IMAGE_OCR_BYTES: u64 = 25 * 1024 * 1024;
+pub const ALLOWED_IMAGE_OCR_EXTENSIONS: &[&str] =
+    &["png", "jpg", "jpeg", "webp", "tiff", "tif", "heic", "bmp", "gif"];
+const IMAGE_OCR_TIMEOUT_SECS: u64 = 30;
+const MAX_STDERR_BYTES: usize = 32 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OCRProgressPayload {
@@ -166,6 +173,328 @@ fn resolve_ocr_target(app: &AppHandle) -> Result<OCRExecutionTarget, String> {
     Err("OCR motoru (ocr_engine veya ocr_engine.swift) bulunamadı.".to_string())
 }
 
+pub fn validate_image_ocr_path(path: &Path) -> Result<PathBuf, String> {
+    let os_bytes = path.as_os_str().as_encoded_bytes();
+    if os_bytes.is_empty() || os_bytes.contains(&0) {
+        return Err("Geçersiz görsel dosya yolu.".to_string());
+    }
+
+    let canonical = std::fs::canonicalize(path)
+        .map_err(|_| format!("Belirtilen görsel dosyası bulunamadı: {}", path.display()))?;
+
+    let metadata = std::fs::metadata(&canonical)
+        .map_err(|e| format!("Görsel dosyası metadata okunamadı: {}", e))?;
+    if !metadata.is_file() {
+        return Err(format!("Belirtilen yol bir dosya değil: {}", path.display()));
+    }
+
+    let ext = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !ALLOWED_IMAGE_OCR_EXTENSIONS.contains(&ext.as_str()) {
+        return Err(format!(
+            "Desteklenmeyen görsel uzantısı: '{}'. İzin verilenler: {}",
+            ext,
+            ALLOWED_IMAGE_OCR_EXTENSIONS.join(", ")
+        ));
+    }
+
+    if metadata.len() > MAX_IMAGE_OCR_BYTES {
+        return Err(format!(
+            "Görsel dosyası çok büyük ({} bayt). Maksimum izin verilen boyut: {} MiB.",
+            metadata.len(),
+            MAX_IMAGE_OCR_BYTES / (1024 * 1024)
+        ));
+    }
+
+    Ok(canonical)
+}
+
+fn is_valid_ocr_language_token(token: &str) -> bool {
+    let mut parts = token.split('-');
+    let Some(primary) = parts.next() else {
+        return false;
+    };
+    if !(2..=3).contains(&primary.len()) || !primary.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    match (parts.next(), parts.next()) {
+        (None, None) => true,
+        (Some(region), None) => {
+            (2..=4).contains(&region.len()) && region.bytes().all(|b| b.is_ascii_alphanumeric())
+        }
+        _ => false,
+    }
+}
+
+pub fn validate_ocr_languages(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("OCR dil listesi boş olamaz.".to_string());
+    }
+
+    let mut normalized = Vec::new();
+    for part in trimmed.split(',') {
+        let token = part.trim();
+        if token.is_empty() || !is_valid_ocr_language_token(token) {
+            return Err(format!("Geçersiz OCR dil kodu: '{}'", token));
+        }
+        normalized.push(token);
+        if normalized.len() > 8 {
+            return Err("En fazla 8 OCR dili belirtilebilir.".to_string());
+        }
+    }
+
+    Ok(normalized.join(","))
+}
+
+pub fn decode_fallback_base64_image(raw: &str) -> Result<Vec<u8>, String> {
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Boş görsel verisi.".to_string());
+    }
+
+    let b64_payload = if trimmed.starts_with("data:") {
+        if !trimmed.starts_with("data:image/") {
+            return Err("Geçersiz görsel data URL öneki.".to_string());
+        }
+        let Some((_, rest)) = trimmed.split_once(";base64,") else {
+            return Err("Geçersiz base64 data URL biçimi.".to_string());
+        };
+        rest
+    } else {
+        trimmed
+    };
+
+    if b64_payload.is_empty() {
+        return Err("Base64 görsel yükü boş.".to_string());
+    }
+
+    let bytes = BASE64
+        .decode(b64_payload)
+        .map_err(|e| format!("Geçersiz base64 görsel verisi: {}", e))?;
+
+    if bytes.is_empty() {
+        return Err("Çözümlenen görsel verisi boş.".to_string());
+    }
+    if bytes.len() as u64 > MAX_IMAGE_OCR_BYTES {
+        return Err(format!(
+            "Pano görseli çok büyük ({} bayt). Maksimum izin verilen boyut: {} MiB.",
+            bytes.len(),
+            MAX_IMAGE_OCR_BYTES / (1024 * 1024)
+        ));
+    }
+
+    Ok(bytes)
+}
+
+fn spawn_bounded_stderr_reader(mut stderr: ChildStderr) -> tokio::task::JoinHandle<String> {
+    tokio::spawn(async move {
+        let mut buf = String::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            match stderr.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if buf.len() < MAX_STDERR_BYTES {
+                        let remaining = MAX_STDERR_BYTES - buf.len();
+                        let take = n.min(remaining);
+                        buf.push_str(&String::from_utf8_lossy(&chunk[..take]));
+                    }
+                }
+            }
+        }
+        buf
+    })
+}
+
+fn build_ocr_command(target: OCRExecutionTarget, args: &[String]) -> Command {
+    let mut cmd = match target {
+        OCRExecutionTarget::CompiledBinary(bin_path) => {
+            let mut c = Command::new(bin_path);
+            c.args(args);
+            c
+        }
+        OCRExecutionTarget::SwiftScript(script_path) => {
+            let mut c = Command::new("swift");
+            c.arg(script_path);
+            c.args(args);
+            c
+        }
+    };
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
+    cmd.kill_on_drop(true);
+    cmd
+}
+
+async fn run_ocr_binary_with_timeout(
+    target: OCRExecutionTarget,
+    args: &[String],
+) -> Result<OCRResult, String> {
+    let mut cmd = build_ocr_command(target, args);
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("OCR motoru başlatılamadı: {}", e))?;
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "OCR standart çıktı kanalı alınamadı.".to_string())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "OCR hata çıktı kanalı alınamadı.".to_string())?;
+    let stderr_task = spawn_bounded_stderr_reader(stderr);
+
+    let io_future = async {
+        let mut reader = BufReader::new(stdout).lines();
+        let mut final_result: Option<OCRResult> = None;
+
+        while let Ok(Some(line)) = reader.next_line().await {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(res) = serde_json::from_str::<OCRResult>(trimmed) {
+                final_result = Some(res);
+            }
+        }
+
+        let status = child
+            .wait()
+            .await
+            .map_err(|e| format!("OCR süreci beklenirken hata oluştu: {}", e))?;
+
+        Ok::<_, String>((final_result, status))
+    };
+
+    let (final_result, status) =
+        match tokio::time::timeout(Duration::from_secs(IMAGE_OCR_TIMEOUT_SECS), io_future).await {
+            Ok(res) => res?,
+            Err(_) => {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                stderr_task.abort();
+                return Err(format!(
+                    "Görsel OCR işlemi {} saniye zaman aşımına uğradı.",
+                    IMAGE_OCR_TIMEOUT_SECS
+                ));
+            }
+        };
+    let stderr_output = stderr_task.await.unwrap_or_default();
+
+    if let Some(res) = final_result {
+        if !res.success {
+            return Err(res
+                .error
+                .unwrap_or_else(|| "Bilinmeyen bir OCR hatası oluştu.".to_string()));
+        }
+        Ok(res)
+    } else if !status.success() {
+        let stderr_snippet = stderr_output.trim();
+        if !stderr_snippet.is_empty() {
+            Err(format!(
+                "OCR motoru hata kodu ile sonlandı ({:?}): {}",
+                status.code(),
+                stderr_snippet
+            ))
+        } else {
+            Err(format!(
+                "OCR motoru hata kodu ile sonlandı ({:?})",
+                status.code()
+            ))
+        }
+    } else {
+        Err("OCR işlemi tamamlandı ancak geçerli bir sonuç üretilemedi.".to_string())
+    }
+}
+
+#[tauri::command]
+pub async fn ocr_image_file(
+    app: AppHandle,
+    image_path: String,
+    languages: Option<String>,
+) -> Result<OCRResult, String> {
+    let valid_langs = match languages {
+        Some(ref raw) if !raw.trim().is_empty() => Some(validate_ocr_languages(raw)?),
+        _ => None,
+    };
+
+    let path_for_check = PathBuf::from(&image_path);
+    let canonical_path =
+        tokio::task::spawn_blocking(move || validate_image_ocr_path(&path_for_check))
+            .await
+            .map_err(|e| format!("Görsel yol doğrulaması başarısız: {}", e))??;
+
+    let app_clone = app.clone();
+    let target = tokio::task::spawn_blocking(move || resolve_ocr_target(&app_clone))
+        .await
+        .map_err(|e| format!("OCR hedef çözümü başarısız: {}", e))??;
+
+    let mut args = vec![
+        "--image".to_string(),
+        canonical_path.to_string_lossy().to_string(),
+    ];
+    if let Some(langs) = valid_langs {
+        args.push("--languages".to_string());
+        args.push(langs);
+    }
+
+    run_ocr_binary_with_timeout(target, &args).await
+}
+
+#[tauri::command]
+pub async fn ocr_clipboard_image(
+    app: AppHandle,
+    languages: Option<String>,
+    fallback_base64: Option<String>,
+) -> Result<OCRResult, String> {
+    let valid_langs = match languages {
+        Some(ref raw) if !raw.trim().is_empty() => Some(validate_ocr_languages(raw)?),
+        _ => None,
+    };
+
+    let app_clone = app.clone();
+    let target = tokio::task::spawn_blocking(move || resolve_ocr_target(&app_clone))
+        .await
+        .map_err(|e| format!("OCR hedef çözümü başarısız: {}", e))??;
+
+    if let Some(raw_b64) = fallback_base64 {
+        let bytes = decode_fallback_base64_image(&raw_b64)?;
+        let temp_guard =
+            crate::commands::export_ops::TempFileGuard::create_new("openmd-ocr", "png")?;
+        tokio::fs::write(temp_guard.path(), &bytes)
+            .await
+            .map_err(|e| format!("Geçici OCR görseli yazılamadı: {}", e))?;
+
+        let mut args = vec![
+            "--image".to_string(),
+            temp_guard.path().to_string_lossy().to_string(),
+        ];
+        if let Some(langs) = valid_langs {
+            args.push("--languages".to_string());
+            args.push(langs);
+        }
+
+        let result = run_ocr_binary_with_timeout(target, &args).await;
+        drop(temp_guard);
+        result
+    } else {
+        let mut args = vec!["--clipboard".to_string()];
+        if let Some(langs) = valid_langs {
+            args.push("--languages".to_string());
+            args.push(langs);
+        }
+
+        run_ocr_binary_with_timeout(target, &args).await
+    }
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn process_pdf_ocr(
@@ -239,23 +568,7 @@ pub async fn process_pdf_ocr(
     common_args.push("--placement".to_string());
     common_args.push(placement_arg);
 
-    let mut cmd = match target {
-        OCRExecutionTarget::CompiledBinary(bin_path) => {
-            let mut c = Command::new(bin_path);
-            c.args(&common_args);
-            c
-        }
-        OCRExecutionTarget::SwiftScript(script_path) => {
-            let mut c = Command::new("swift");
-            c.arg(script_path);
-            c.args(&common_args);
-            c
-        }
-    };
-
-    cmd.stdout(Stdio::piped());
-    cmd.stderr(Stdio::piped());
-    cmd.kill_on_drop(true);
+    let mut cmd = build_ocr_command(target, &common_args);
 
     let mut child = cmd
         .spawn()
@@ -266,29 +579,11 @@ pub async fn process_pdf_ocr(
         .take()
         .ok_or_else(|| "OCR standart çıktı kanalı alınamadı.".to_string())?;
 
-    let mut stderr = child
+    let stderr = child
         .stderr
         .take()
         .ok_or_else(|| "OCR hata çıktı kanalı alınamadı.".to_string())?;
-    let stderr_task = tokio::spawn(async move {
-        use tokio::io::AsyncReadExt;
-        let mut buf = String::new();
-        let mut chunk = [0u8; 4096];
-        const MAX_STDERR_BYTES: usize = 32 * 1024;
-        loop {
-            match stderr.read(&mut chunk).await {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    if buf.len() < MAX_STDERR_BYTES {
-                        let remaining = MAX_STDERR_BYTES - buf.len();
-                        let take = n.min(remaining);
-                        buf.push_str(&String::from_utf8_lossy(&chunk[..take]));
-                    }
-                }
-            }
-        }
-        buf
-    });
+    let stderr_task = spawn_bounded_stderr_reader(stderr);
 
     let mut reader = BufReader::new(stdout).lines();
     let mut final_result: Option<OCRResult> = None;
@@ -342,5 +637,121 @@ pub async fn process_pdf_ocr(
         }
     } else {
         Err("OCR işlemi tamamlandı ancak geçerli bir sonuç üretilemedi.".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+    use tempfile::tempdir;
+
+    #[test]
+    fn test_validate_image_ocr_path_accepts_valid_extensions() {
+        let dir = tempdir().unwrap();
+        for ext in ["png", "jpg", "webp", "PNG"] {
+            let p = dir.path().join(format!("sample.{ext}"));
+            std::fs::write(&p, b"fake image bytes").unwrap();
+            let canonical = validate_image_ocr_path(&p).expect("valid image should pass");
+            assert!(canonical.is_file());
+        }
+    }
+
+    #[test]
+    fn test_validate_image_ocr_path_rejects_invalid_inputs() {
+        let dir = tempdir().unwrap();
+
+        // Empty path & NUL byte
+        assert!(validate_image_ocr_path(Path::new("")).is_err());
+        assert!(validate_image_ocr_path(Path::new("foo\0bar.png")).is_err());
+
+        // Missing file
+        assert!(validate_image_ocr_path(&dir.path().join("missing.png")).is_err());
+
+        // Directory
+        assert!(validate_image_ocr_path(dir.path()).is_err());
+
+        // Disallowed extensions
+        for ext in ["pdf", "exe", "sh"] {
+            let p = dir.path().join(format!("bad.{ext}"));
+            std::fs::write(&p, b"not allowed").unwrap();
+            assert!(
+                validate_image_ocr_path(&p).is_err(),
+                "extension .{ext} should be rejected"
+            );
+        }
+
+        // Oversized (> 25 MiB)
+        let big = dir.path().join("huge.png");
+        let f = std::fs::File::create(&big).unwrap();
+        f.set_len(MAX_IMAGE_OCR_BYTES + 1).unwrap();
+        assert!(validate_image_ocr_path(&big).is_err());
+
+        // Symlink escaping to disallowed extension
+        #[cfg(unix)]
+        {
+            let target = dir.path().join("script.sh");
+            std::fs::write(&target, b"#!/bin/sh\necho hi\n").unwrap();
+            let link = dir.path().join("sneaky.png");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(
+                validate_image_ocr_path(&link).is_err(),
+                "symlink to .sh must be rejected after canonicalization"
+            );
+        }
+    }
+
+    #[test]
+    fn test_validate_ocr_languages() {
+        assert_eq!(
+            validate_ocr_languages("tr-TR,en-US").unwrap(),
+            "tr-TR,en-US"
+        );
+        assert_eq!(validate_ocr_languages(" en , tr-TR ").unwrap(), "en,tr-TR");
+        assert_eq!(validate_ocr_languages("en").unwrap(), "en");
+
+        // Shell injection / invalid tokens
+        assert!(validate_ocr_languages("; rm -rf /").is_err());
+        assert!(validate_ocr_languages("en-US;ls").is_err());
+        assert!(validate_ocr_languages("").is_err());
+        assert!(validate_ocr_languages("en-US,,tr-TR").is_err());
+        assert!(validate_ocr_languages("e").is_err());
+        assert!(validate_ocr_languages("en-US-extra").is_err());
+
+        // > 8 entries
+        assert!(
+            validate_ocr_languages("en,tr,de,fr,es,it,pt,nl,ja").is_err(),
+            "more than 8 languages should be rejected"
+        );
+    }
+
+    #[test]
+    fn test_decode_fallback_base64_image_and_temp_guard_cleanup() {
+        let png_bytes = b"\x89PNG\r\n\x1a\nfake";
+        let raw_b64 = BASE64.encode(png_bytes);
+        assert_eq!(decode_fallback_base64_image(&raw_b64).unwrap(), png_bytes);
+
+        let data_url = format!("data:image/png;base64,{raw_b64}");
+        assert_eq!(decode_fallback_base64_image(&data_url).unwrap(), png_bytes);
+
+        assert!(decode_fallback_base64_image("").is_err());
+        assert!(decode_fallback_base64_image("not!valid!base64").is_err());
+        assert!(decode_fallback_base64_image("data:image/png;base64,").is_err());
+
+        let tmp_path;
+        {
+            let guard = crate::commands::export_ops::TempFileGuard::create_new("openmd-ocr-test", "png")
+                .unwrap();
+            tmp_path = guard.path().to_path_buf();
+            std::fs::write(&tmp_path, png_bytes).unwrap();
+            assert!(tmp_path.exists());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(&tmp_path).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o600);
+            }
+        }
+        assert!(!tmp_path.exists(), "TempFileGuard must delete temp file on drop");
     }
 }

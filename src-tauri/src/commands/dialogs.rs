@@ -53,6 +53,20 @@ pub async fn open_pdf_dialog() -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
+pub async fn open_image_dialog() -> Result<Option<String>, String> {
+    let dialog = rfd::AsyncFileDialog::new()
+        .set_title("Görsel Dosyası Seç")
+        .add_filter(
+            "Görsel Dosyaları",
+            crate::commands::ocr_ops::ALLOWED_IMAGE_OCR_EXTENSIONS,
+        )
+        .add_filter("Tüm Dosyalar", &["*"]);
+
+    let handle = dialog.pick_file().await;
+    Ok(handle.map(|file| file.path().to_string_lossy().to_string()))
+}
+
+#[tauri::command]
 pub async fn save_file_dialog(
     app: tauri::AppHandle,
     history: State<'_, HistoryState>,

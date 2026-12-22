@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import PDFKit
 import Vision
 import CoreGraphics
@@ -733,7 +734,8 @@ func performOCR(
     languages: [String],
     extractedAssets: [ExtractedAsset] = [],
     placement: String = "folderOnly",
-    pageNumber: Int = 1
+    pageNumber: Int = 1,
+    orientation: CGImagePropertyOrientation = .up
 ) -> (markdown: String, rawText: String) {
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
@@ -754,7 +756,7 @@ func performOCR(
         }
     }
     
-    let handler = VNImageRequestHandler(cgImage: image, options: [:])
+    let handler = VNImageRequestHandler(cgImage: image, orientation: orientation, options: [:])
     func fallbackImagesMarkdown() -> (String, String) {
         if placement == "folderOnly" || extractedAssets.isEmpty {
             return ("", "")
@@ -976,12 +978,89 @@ func extractDigitalText(
     return (markdown, pageString)
 }
 
+// MARK: - Single Image & Clipboard Helpers
+private let languageCodeRegex = try! NSRegularExpression(
+    pattern: #"^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,4})?$"#
+)
+
+func isValidLanguageCode(_ lang: String) -> Bool {
+    let range = NSRange(lang.startIndex..<lang.endIndex, in: lang)
+    return languageCodeRegex.firstMatch(in: lang, options: [], range: range) != nil
+}
+
+func extractCGImageOrientation(from source: CGImageSource) -> CGImagePropertyOrientation {
+    guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let rawNum = props[kCGImagePropertyOrientation] as? NSNumber,
+          let orientation = CGImagePropertyOrientation(rawValue: rawNum.uint32Value) else {
+        return .up
+    }
+    return orientation
+}
+
+func loadCGImage(fromData data: Data) -> (CGImage, CGImagePropertyOrientation)? {
+    let options = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithData(data as CFData, options),
+          let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+        return nil
+    }
+    return (cgImage, extractCGImageOrientation(from: source))
+}
+
+func loadCGImage(fromURL url: URL) -> (CGImage, CGImagePropertyOrientation)? {
+    let options = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
+          let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+        return nil
+    }
+    return (cgImage, extractCGImageOrientation(from: source))
+}
+
+func readClipboardImage() -> (CGImage, CGImagePropertyOrientation)? {
+    let pasteboard = NSPasteboard.general
+    let candidateTypes: [NSPasteboard.PasteboardType] = [
+        .png,
+        NSPasteboard.PasteboardType(UTType.jpeg.identifier),
+        .tiff
+    ]
+    for pbType in candidateTypes {
+        if let data = pasteboard.data(forType: pbType),
+           let loaded = loadCGImage(fromData: data) {
+            return loaded
+        }
+    }
+    if let objects = pasteboard.readObjects(forClasses: [NSImage.self], options: nil),
+       let nsImage = objects.first as? NSImage,
+       let cgImage = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+        return (cgImage, .up)
+    }
+    return nil
+}
+
+func emitSingleImageResult(image: CGImage, orientation: CGImagePropertyOrientation, languages: [String]) {
+    let (md, _) = performOCR(on: image, languages: languages, orientation: orientation)
+    let pageResult = OCRPageResult(pageNumber: 1, isOcr: true, text: md, images: [])
+    let finalResult = OCRFinalResult(
+        type: "result",
+        success: true,
+        totalPages: 1,
+        processedPages: 1,
+        markdown: md,
+        pages: [pageResult],
+        extractedImages: [],
+        error: nil
+    )
+    emitResult(finalResult)
+}
+
 // MARK: - Main Execution
 func main() {
     let args = CommandLine.arguments
     var inputPath: String?
+    var imagePath: String?
+    var useClipboard: Bool = false
     var outputDirPath: String?
     var languages: [String] = ["tr-TR", "en-US"]
+    var languagesSpecified: Bool = false
     var pageSelection: String = "all"
     var mode: String = "hybrid" // "hybrid", "ocr", "text"
     var extractImages: Bool = true
@@ -996,6 +1075,13 @@ func main() {
                 inputPath = args[i + 1]
                 i += 1
             }
+        case "--image":
+            if i + 1 < args.count {
+                imagePath = args[i + 1]
+                i += 1
+            }
+        case "--clipboard":
+            useClipboard = true
         case "--output-dir", "-o":
             if i + 1 < args.count {
                 outputDirPath = args[i + 1]
@@ -1004,6 +1090,7 @@ func main() {
         case "--languages", "-l":
             if i + 1 < args.count {
                 languages = args[i + 1].components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                languagesSpecified = true
                 i += 1
             }
         case "--pages", "-p":
@@ -1037,9 +1124,49 @@ func main() {
         }
         i += 1
     }
+
+    if languagesSpecified {
+        if languages.isEmpty || languages.count > 8 || languages.contains(where: { !isValidLanguageCode($0) }) {
+            emitError("Invalid --languages argument.")
+            exit(1)
+        }
+    }
+
+    let modeFlagsCount = (inputPath != nil ? 1 : 0) + (imagePath != nil ? 1 : 0) + (useClipboard ? 1 : 0)
+    if modeFlagsCount > 1 {
+        emitError("Mutually exclusive mode flags: specify only one of --input, --image, or --clipboard.")
+        exit(1)
+    }
+
+    if useClipboard {
+        guard let (cgImage, orientation) = readClipboardImage() else {
+            emitError("CLIPBOARD_NO_IMAGE")
+            exit(2)
+        }
+        emitSingleImageResult(image: cgImage, orientation: orientation, languages: languages)
+        return
+    }
+
+    if let imgPath = imagePath {
+        guard !imgPath.isEmpty else {
+            emitError("Missing path for --image argument.")
+            exit(1)
+        }
+        let imgUrl = URL(fileURLWithPath: imgPath)
+        guard FileManager.default.fileExists(atPath: imgUrl.path) else {
+            emitError("Image file does not exist at path: \(imgPath)")
+            exit(1)
+        }
+        guard let (cgImage, orientation) = loadCGImage(fromURL: imgUrl) else {
+            emitError("Failed to decode image file: \(imgPath)")
+            exit(1)
+        }
+        emitSingleImageResult(image: cgImage, orientation: orientation, languages: languages)
+        return
+    }
     
     guard let path = inputPath, !path.isEmpty else {
-        emitError("Missing required --input argument.")
+        emitError("Missing required --input, --image, or --clipboard argument.")
         exit(1)
     }
     
