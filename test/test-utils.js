@@ -48,6 +48,9 @@ import {
   parseGfmTable,
   formatGfmTable
 } from '../src/utils/tableFormatter.ts';
+import {
+  computeLivePreviewDecorations
+} from '../src/utils/livePreviewUtils.ts';
 
 console.log('--- Testing Markdown Utilities ---');
 
@@ -3149,6 +3152,310 @@ export const example = true
   );
 
   console.log('✓ Phase 2 Final Fix Wave regression tests passed');
+}
+
+// Phase 3 Task 1: Pure-TS Live Preview Inline Parser tests
+{
+  const assertSortedAndNonOverlappingReplaces = (decos, label) => {
+    const kindOrder = (k) => (k === 'replace' ? 0 : 1);
+    for (let i = 1; i < decos.length; i++) {
+      const prev = decos[i - 1];
+      const curr = decos[i];
+      const cmp =
+        prev.lineNumber - curr.lineNumber ||
+        prev.from - curr.from ||
+        prev.to - curr.to ||
+        kindOrder(prev.kind) - kindOrder(curr.kind);
+      assert(cmp <= 0, `${label}: decorations out of order at index ${i}`);
+    }
+    const replacesByLine = new Map();
+    for (const d of decos) {
+      if (d.kind !== 'replace') continue;
+      const list = replacesByLine.get(d.lineNumber) ?? [];
+      if (list.length > 0) {
+        const last = list[list.length - 1];
+        assert(
+          last.to <= d.from,
+          `${label}: overlapping replace spans on line ${d.lineNumber}: [${last.from},${last.to}) vs [${d.from},${d.to})`
+        );
+      }
+      list.push(d);
+      replacesByLine.set(d.lineNumber, list);
+    }
+  };
+
+  // 1. isComposing === true returns []
+  const composingRes = computeLivePreviewDecorations(
+    ['# Heading', '**bold** [link](https://example.com)'],
+    new Set(),
+    true
+  );
+  assert.deepStrictEqual(composingRes, [], 'isComposing === true must return []');
+
+  // 2. activeLines skips cursor/selection lines while decorating surrounding lines
+  const activeRes = computeLivePreviewDecorations(
+    ['# One', '**Two**', '*Three*', '~~Four~~', '`Five`'],
+    new Set([2, 4]),
+    false
+  );
+  assert(activeRes.some((d) => d.lineNumber === 1), 'Line 1 should be decorated');
+  assert(!activeRes.some((d) => d.lineNumber === 2), 'Active line 2 must be skipped');
+  assert(activeRes.some((d) => d.lineNumber === 3), 'Line 3 should be decorated');
+  assert(!activeRes.some((d) => d.lineNumber === 4), 'Active line 4 must be skipped');
+  assert(activeRes.some((d) => d.lineNumber === 5), 'Line 5 should be decorated');
+  assertSortedAndNonOverlappingReplaces(activeRes, 'activeLines');
+
+  // 3. Frontmatter (including CRLF), fenced code blocks (``` / ~~~), and math blocks ($$)
+  const blockSkipLines = [
+    '---\r',
+    'title: "Test **Bold**"\r',
+    'tags: [a, b]\r',
+    '---\r',
+    '# Real Heading\r',
+    '```markdown',
+    '# Not a heading **not bold**',
+    '```',
+    '~~~txt',
+    '**Not bold inside tilde**',
+    '~~~',
+    '````md',
+    '```',
+    '*Not italic inside 4-backtick*',
+    '```',
+    '````',
+    '$$',
+    '**not bold in multiline math**',
+    '$$',
+    '$$x_1 + y_2$$',
+    '```js **inline fence**```',
+    '> **Quoted** text'
+  ];
+  const blockSkipRes = computeLivePreviewDecorations(blockSkipLines, new Set(), false);
+  const decoratedLines = new Set(blockSkipRes.map((d) => d.lineNumber));
+  assert.deepStrictEqual(
+    Array.from(decoratedLines).sort((a, b) => a - b),
+    [5, 22],
+    'Only prose outside frontmatter, fences, and math blocks should be decorated'
+  );
+  assertSortedAndNonOverlappingReplaces(blockSkipRes, 'blockSkip');
+
+  // 4. Headings (#..######), blockquotes (> ), and task checkboxes (- [ ] / - [x] / - [X] / * / +)
+  const blockLines = [
+    '# H1',
+    '###### H6 **Bold**',
+    '> Quote _here_',
+    '- [ ] Unchecked item',
+    '* [x] Checked **item**',
+    '+ [X] Upper checked'
+  ];
+  const blockRes = computeLivePreviewDecorations(blockLines, new Set(), false);
+  assertSortedAndNonOverlappingReplaces(blockRes, 'blocks');
+
+  const h1Prefix = blockRes.find((d) => d.lineNumber === 1 && d.kind === 'replace');
+  const h1Text = blockRes.find((d) => d.lineNumber === 1 && d.kind === 'mark');
+  assert.deepStrictEqual(h1Prefix, {
+    lineNumber: 1,
+    from: 0,
+    to: 2,
+    kind: 'replace',
+    className: 'cm-lp-hidden'
+  });
+  assert.deepStrictEqual(h1Text, {
+    lineNumber: 1,
+    from: 2,
+    to: 4,
+    kind: 'mark',
+    className: 'cm-lp-heading cm-lp-h1'
+  });
+
+  const h6Text = blockRes.find(
+    (d) => d.lineNumber === 2 && d.kind === 'mark' && d.className.includes('cm-lp-h6')
+  );
+  assert(h6Text && h6Text.from === 7 && h6Text.to === 18, 'H6 heading mark should cover heading text');
+  assert(
+    blockRes.some((d) => d.lineNumber === 2 && d.kind === 'mark' && d.className === 'cm-lp-strong'),
+    'Inline bold inside heading should be decorated'
+  );
+
+  const qMarker = blockRes.find((d) => d.lineNumber === 3 && d.className === 'cm-lp-quote-marker');
+  const qContent = blockRes.find((d) => d.lineNumber === 3 && d.className === 'cm-lp-blockquote');
+  const qEm = blockRes.find((d) => d.lineNumber === 3 && d.className === 'cm-lp-em');
+  assert(qMarker && qMarker.from === 0 && qMarker.to === 2 && qMarker.kind === 'mark');
+  assert(qContent && qContent.from === 2 && qContent.to === 14 && qContent.kind === 'mark');
+  assert(qEm && blockLines[2].slice(qEm.from, qEm.to) === 'here');
+
+  const cb1 = blockRes.find((d) => d.lineNumber === 4 && d.className === 'cm-lp-checkbox');
+  const cb2 = blockRes.find((d) => d.lineNumber === 5 && d.className === 'cm-lp-checkbox');
+  const cb3 = blockRes.find((d) => d.lineNumber === 6 && d.className === 'cm-lp-checkbox');
+  assert.deepStrictEqual(cb1, {
+    lineNumber: 4,
+    from: 2,
+    to: 5,
+    kind: 'replace',
+    className: 'cm-lp-checkbox',
+    checked: false
+  });
+  assert.deepStrictEqual(cb2, {
+    lineNumber: 5,
+    from: 2,
+    to: 5,
+    kind: 'replace',
+    className: 'cm-lp-checkbox',
+    checked: true
+  });
+  assert.deepStrictEqual(cb3, {
+    lineNumber: 6,
+    from: 2,
+    to: 5,
+    kind: 'replace',
+    className: 'cm-lp-checkbox',
+    checked: true
+  });
+
+  // 5. Inline formatting, word-boundary underscores, code isolation, escapes, wikilinks
+  const inlineLines = [
+    '**bold** __also__ *em* _em2_ ~~del~~',
+    'foo_bar_baz foo__bar__baz ağaç_dalı_yaprağı (_ok_)',
+    '`code **not bold** *not em* [x](https://a.com)` and ``a ` b``',
+    '\\*esc\\* \\_esc\\_ \\`esc\\` \\[not\\](https://a.com) \\~\\~no\\~\\~ [[wikilink]]'
+  ];
+  const inlineRes = computeLivePreviewDecorations(inlineLines, new Set(), false);
+  assertSortedAndNonOverlappingReplaces(inlineRes, 'inline');
+
+  const l1Marks = inlineRes.filter((d) => d.lineNumber === 1 && d.kind === 'mark');
+  assert.deepStrictEqual(
+    l1Marks.map((d) => [d.className, inlineLines[0].slice(d.from, d.to)]),
+    [
+      ['cm-lp-strong', 'bold'],
+      ['cm-lp-strong', 'also'],
+      ['cm-lp-em', 'em'],
+      ['cm-lp-em', 'em2'],
+      ['cm-lp-strike', 'del']
+    ]
+  );
+
+  const l2Marks = inlineRes.filter((d) => d.lineNumber === 2 && d.kind === 'mark');
+  assert.deepStrictEqual(
+    l2Marks.map((d) => [d.className, inlineLines[1].slice(d.from, d.to)]),
+    [['cm-lp-em', 'ok']],
+    'Intraword underscores (ASCII & Turkish) must NOT be treated as emphasis'
+  );
+
+  const l3Marks = inlineRes.filter((d) => d.lineNumber === 3 && d.kind === 'mark');
+  assert.deepStrictEqual(
+    l3Marks.map((d) => [d.className, inlineLines[2].slice(d.from, d.to)]),
+    [
+      ['cm-lp-code', 'code **not bold** *not em* [x](https://a.com)'],
+      ['cm-lp-code', 'a ` b']
+    ],
+    'Code span interior must NOT be parsed for nested formatting or links'
+  );
+
+  const l4Decorated = inlineRes.filter((d) => d.lineNumber === 4);
+  assert.strictEqual(l4Decorated.length, 0, 'Escaped delimiters and [[wikilink]] must produce 0 decorations');
+
+  // 6. Turkish characters exact UTF-16 offsets
+  const turkishLine = 'ğşıİöüç **kalın** ve _eğik_ ile `kod_ğ`';
+  const turkishRes = computeLivePreviewDecorations([turkishLine], new Set(), false);
+  assertSortedAndNonOverlappingReplaces(turkishRes, 'turkish');
+  const turkishMarks = turkishRes.filter((d) => d.kind === 'mark');
+  assert.deepStrictEqual(
+    turkishMarks.map((d) => [d.className, turkishLine.slice(d.from, d.to)]),
+    [
+      ['cm-lp-strong', 'kalın'],
+      ['cm-lp-em', 'eğik'],
+      ['cm-lp-code', 'kod_ğ']
+    ]
+  );
+
+  // 7. Links & URL safety + image exclusion
+  const linkLines = [
+    '![alt_img](img_path.png) [OpenMD](https://openmd.example/a_(b)) [Mail](mailto:hi@openmd.example)',
+    '[Guide](./docs/guide.md#sec) [JS](javascript:alert(1)) [VB](vbscript:1) [Data](data:text/html,hi) [File](file:///etc/passwd) [Asset](openmd-asset://localhost/image?src=a.png)'
+  ];
+  const linkRes = computeLivePreviewDecorations(linkLines, new Set(), false, {
+    activeFilePath: '/Users/dev/notes/readme.md'
+  });
+  assertSortedAndNonOverlappingReplaces(linkRes, 'links');
+  const linkMarks = linkRes.filter((d) => d.className === 'cm-lp-link');
+  assert.deepStrictEqual(
+    linkMarks.map((d) => [linkLines[d.lineNumber - 1].slice(d.from, d.to), d.href]),
+    [
+      ['OpenMD', 'https://openmd.example/a_(b)'],
+      ['Mail', 'mailto:hi@openmd.example'],
+      ['Guide', './docs/guide.md#sec'],
+      ['JS', undefined],
+      ['VB', undefined],
+      ['Data', undefined],
+      ['File', undefined],
+      ['Asset', undefined]
+    ]
+  );
+  assert(
+    !linkRes.some((d) => d.lineNumber === 1 && d.from < linkLines[0].indexOf('[OpenMD]')),
+    'Image syntax ![alt](url) must be ignored'
+  );
+
+  // Relative link without activeFilePath omits href
+  const relNoFile = computeLivePreviewDecorations(['[Guide](./docs/guide.md)'], new Set(), false);
+  const relNoFileMark = relNoFile.find((d) => d.className === 'cm-lp-link');
+  assert(relNoFileMark && relNoFileMark.href === undefined, 'Relative link without activeFilePath must omit href');
+
+  // 8. startLine / endLine viewport slicing with upstream frontmatter, fence, and math
+  const viewportLines = [
+    '---',
+    'title: Viewport',
+    '---',
+    '# Before Viewport',
+    '```js',
+    '**in fence inside slice**',
+    '```',
+    '**Visible line 8**',
+    '$$',
+    '*in math inside slice*',
+    '$$',
+    '## Visible line 12',
+    '**After Viewport**'
+  ];
+  const sliceRes = computeLivePreviewDecorations(viewportLines, new Set(), false, {
+    startLine: 6,
+    endLine: 12
+  });
+  assertSortedAndNonOverlappingReplaces(sliceRes, 'viewportSlice');
+  assert.deepStrictEqual(
+    Array.from(new Set(sliceRes.map((d) => d.lineNumber))).sort((a, b) => a - b),
+    [8, 12],
+    'Viewport slice [6, 12] must skip upstream fence/math and emit exact 1-based lineNumbers 8 and 12'
+  );
+
+  // 9. Nested inline/block edge cases & unclosed --- not treated as frontmatter
+  const edgeLines = [
+    '---',
+    '# Heading after thematic break',
+    '***bold italic*** and [**bold** `code`](https://example.com/a**b)',
+    '> - [x] Quoted task **done**'
+  ];
+  const edgeRes = computeLivePreviewDecorations(edgeLines, new Set(), false);
+  assertSortedAndNonOverlappingReplaces(edgeRes, 'edgeCases');
+  assert(
+    edgeRes.some((d) => d.lineNumber === 2 && d.className === 'cm-lp-heading cm-lp-h1'),
+    'Unclosed --- on line 1 must NOT swallow line 2 as frontmatter'
+  );
+  assert(
+    edgeRes.some((d) => d.lineNumber === 3 && d.className === 'cm-lp-strong' && edgeLines[2].slice(d.from, d.to) === 'bold italic') &&
+      edgeRes.some((d) => d.lineNumber === 3 && d.className === 'cm-lp-em' && edgeLines[2].slice(d.from, d.to) === 'bold italic') &&
+      edgeRes.some((d) => d.lineNumber === 3 && d.className === 'cm-lp-link' && d.href === 'https://example.com/a**b') &&
+      edgeRes.some((d) => d.lineNumber === 3 && d.className === 'cm-lp-code' && edgeLines[2].slice(d.from, d.to) === 'code'),
+    'Nested ***bold italic*** and formatted link labels must produce non-overlapping spans'
+  );
+  assert(
+    edgeRes.some((d) => d.lineNumber === 4 && d.className === 'cm-lp-quote-marker') &&
+      edgeRes.some((d) => d.lineNumber === 4 && d.className === 'cm-lp-checkbox' && d.checked === true) &&
+      edgeRes.some((d) => d.lineNumber === 4 && d.className === 'cm-lp-strong' && edgeLines[3].slice(d.from, d.to) === 'done'),
+    'Blockquote with task checkbox and inline bold must all be decorated'
+  );
+
+  console.log('✓ Phase 3 Task 1 Live Preview inline parser tests passed');
 }
 
 console.log('\nAll automated tests passed successfully! 🎉');
