@@ -2794,6 +2794,19 @@ export const example = true
   assert(!payload.html.includes('alert('), 'Event handler payloads must be stripped');
   assert(!/javascript:|vbscript:|data:text\/html/i.test(payload.html), 'Dangerous URL schemes must be stripped');
 
+  // Regression tests for unbalanced quotes & &sol; entity bypasses
+  const unbalancedImgPayload = buildRichTextPayload('<img src=x" onerror=alert(1)>', 'img');
+  assert(!/\bonerror\s*=/i.test(unbalancedImgPayload.html), 'Unbalanced quote in tag must still strip onerror=');
+  assert(!unbalancedImgPayload.html.includes('alert('), 'Unbalanced quote in img tag must strip alert(1) payload');
+
+  const unbalancedLinkPayload = buildRichTextPayload('<a href=javascript:alert(1) title=x">link</a>', 'link');
+  assert(!/javascript:/i.test(unbalancedLinkPayload.html), 'Unbalanced quote in anchor tag must still strip href=javascript:...');
+  assert(!unbalancedLinkPayload.html.includes('alert('), 'Unbalanced quote in anchor tag must strip alert(1) payload');
+
+  const solEntityPayload = buildRichTextPayload('<a href="data:text&sol;html,<script>alert(1)</script>">x</a>', 'x');
+  assert(!/data:text(?:\/|&sol;)html/i.test(solEntityPayload.html), '&sol; entity in data:text&sol;html must be normalized and stripped');
+  assert(!/<script\b/i.test(solEntityPayload.html), 'Nested script inside data:text&sol;html must be stripped');
+
   // copyRichTextToClipboard rich + fallback behavior
   const origClipboardItem = globalThis.ClipboardItem;
   const origNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');

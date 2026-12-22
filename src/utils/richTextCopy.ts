@@ -3,10 +3,11 @@ export interface RichTextPayload {
   text: string;
 }
 
-const TAG_RE = /<\/?[a-zA-Z](?:[^"'<>]|"[^"]*"|'[^']*')*>/g;
-const EVENT_HANDLER_RE = /\s*\bon[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|`[^`]*`|[^\s"'=<>`]+)/gi;
+const TAG_RE = /<\/?[a-zA-Z](?:[^"'<>]|"[^"]*"|'[^']*')*>|<\/?[a-zA-Z][^<>]*>/g;
+const EVENT_HANDLER_RE =
+  /\s*\bon[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|`[^`]*`|[^\s"'=<>`]+|"[^">]*|'[^'>]*|`[^`>]*)/gi;
 const HREF_SRC_ATTR_RE =
-  /\s*\b(href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|`([^`]*)`|([^\s"'=<>`]+))/gi;
+  /\s*\b(href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|`([^`]*)`|([^\s"'=<>`]+)|"([^">]*)|'([^'>]*)|`([^`>]*))/gi;
 const ENTITY_RE = /&(?:#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);?/g;
 
 const FULL_STRIP_TAGS = ['script', 'style', 'iframe', 'object'] as const;
@@ -16,6 +17,7 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = Object.freeze({
   tab: '\u0009',
   newline: '\u000a',
   colon: ':',
+  sol: '/',
   lpar: '(',
   rpar: ')',
   quot: '"',
@@ -69,9 +71,13 @@ function sanitizeTag(tag: string): string {
       dqValue: string | undefined,
       sqValue: string | undefined,
       btValue: string | undefined,
-      uqValue: string | undefined
+      uqValue: string | undefined,
+      uqDqValue: string | undefined,
+      uqSqValue: string | undefined,
+      uqBtValue: string | undefined
     ) => {
-      const rawValue = dqValue ?? sqValue ?? btValue ?? uqValue ?? '';
+      const rawValue =
+        dqValue ?? sqValue ?? btValue ?? uqValue ?? uqDqValue ?? uqSqValue ?? uqBtValue ?? '';
       return isDangerousUrl(rawValue) ? '' : match;
     }
   );
