@@ -27,6 +27,7 @@ import { ViewMode, ThemeMode } from './types/electron';
 import { getOpenMDAPI } from './api/tauriBridge';
 import { useTranslation } from './i18n/LanguageContext';
 import { extractOutline, calculateStats, getDirname } from './utils/markdownUtils';
+import { collectPreviewScrollAnchors, createScrollSyncGuard, mapLineToPreviewScrollTop } from './utils/scrollSync';
 import {
   FilePlus, FolderOpen, Save, Sidebar as SidebarIcon, Columns2, FileEdit, Eye, Share2,
   Sun, Moon, Search, ZoomIn, ZoomOut, RotateCcw, CheckCircle2, Copy,
@@ -78,6 +79,7 @@ export const App: React.FC = () => {
   const editorRef = useRef<EditorHandle>(null);
   const statusBarRef = useRef<StatusBarHandle>(null);
   const previewScrollRef = useRef<HTMLDivElement>(null);
+  const scrollSyncGuardRef = useRef(createScrollSyncGuard(150));
   const splitRatioRef = useRef(splitRatio);
   splitRatioRef.current = splitRatio;
   const sidebarWidthRef = useRef(sidebarWidth);
@@ -192,12 +194,19 @@ export const App: React.FC = () => {
     };
   }, [dragTarget]);
 
-  const handleEditorScroll = (scrollPercentage: number) => {
+  const handleEditorScrollLine = useCallback((line: number) => {
     const target = previewScrollRef.current;
-    if (!target) return;
+    if (!target || !scrollSyncGuardRef.current.claim('editor')) return;
     const maxScroll = target.scrollHeight - target.clientHeight;
-    if (maxScroll > 0) target.scrollTop = scrollPercentage * maxScroll;
-  };
+    if (maxScroll <= 0) return;
+    const anchors = collectPreviewScrollAnchors(target);
+    target.scrollTop = mapLineToPreviewScrollTop(line, anchors, target.clientHeight, maxScroll);
+  }, []);
+
+  const handlePreviewScrollLine = useCallback((topLine: number) => {
+    if (!scrollSyncGuardRef.current.claim('preview')) return;
+    editorRef.current?.scrollToLineTop(topLine);
+  }, []);
 
   const handleInsertFormat = useCallback((prefix: string, suffix?: string, defaultText?: string) => {
     editorRef.current?.insertText(prefix, suffix, defaultText);
@@ -533,7 +542,7 @@ export const App: React.FC = () => {
                   baseDir={baseDir}
                   onImageSaved={workspace.handleRefreshTree}
                   onChange={tabState.handleContentChange}
-                  onScroll={handleEditorScroll}
+                  onScrollLine={handleEditorScrollLine}
                   onCursorChange={handleCursorChange}
                 />
               </div>
@@ -561,6 +570,7 @@ export const App: React.FC = () => {
                   baseDir={baseDir}
                   onToggleTask={tabState.handleToggleTask}
                   onNavigateRelativeLink={handleNavigateRelativeLink}
+                  onPreviewScroll={handlePreviewScrollLine}
                 />
               </div>
             )}

@@ -181,3 +181,52 @@ export function createScrollSyncGuard(cooldownMs = 150): ScrollSyncGuard {
     },
   };
 }
+
+/**
+ * Collects measured block scroll anchors from `[data-line-start]` elements inside
+ * the preview scroll container. Uses direct `offsetTop`/`offsetHeight` when the
+ * element's `offsetParent` is the container, falling back to bounding-rect math otherwise.
+ */
+export function collectPreviewScrollAnchors(container: HTMLElement): ScrollAnchor[] {
+  const elements = container.querySelectorAll<HTMLElement>('[data-line-start]');
+  if (elements.length === 0) return [];
+
+  const anchors: ScrollAnchor[] = [];
+  let containerRect: DOMRect | null = null;
+  const scrollTop = container.scrollTop;
+
+  for (let i = 0; i < elements.length; i++) {
+    const el = elements[i];
+    const startRaw = el.getAttribute('data-line-start');
+    if (startRaw === null) continue;
+    const startLine = Number.parseInt(startRaw, 10);
+    if (!Number.isFinite(startLine) || startLine < 1) continue;
+
+    let endLine = startLine;
+    const endRaw = el.getAttribute('data-line-end');
+    if (endRaw !== null) {
+      const parsedEnd = Number.parseInt(endRaw, 10);
+      if (Number.isFinite(parsedEnd) && parsedEnd >= startLine) {
+        endLine = parsedEnd;
+      }
+    }
+
+    let offsetTop: number;
+    let height: number;
+    if (el.offsetParent === container) {
+      offsetTop = el.offsetTop;
+      height = el.offsetHeight;
+    } else {
+      if (!containerRect) {
+        containerRect = container.getBoundingClientRect();
+      }
+      const elRect = el.getBoundingClientRect();
+      offsetTop = elRect.top - containerRect.top + scrollTop;
+      height = elRect.height;
+    }
+
+    anchors.push({ startLine, endLine, offsetTop, height });
+  }
+
+  return anchors;
+}

@@ -1,4 +1,13 @@
-import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
@@ -14,6 +23,8 @@ import {
 } from '../utils/markdownUtils';
 import { parseFrontmatter, type FrontmatterField } from '../utils/frontmatterUtils';
 import { preprocessMdxForPreview, type MdxPreviewSummary } from '../utils/mdxUtils';
+import { splitMarkdownBlocks } from '../utils/previewBlocks';
+import { collectPreviewScrollAnchors, mapPreviewScrollTopToLine } from '../utils/scrollSync';
 import { useTranslation } from '../i18n/LanguageContext';
 
 interface PreviewProps {
@@ -26,6 +37,7 @@ interface PreviewProps {
   baseDir?: string;
   onToggleTask?: (taskIndex: number, checked: boolean) => void;
   onNavigateRelativeLink?: (targetPath: string, hash: string | null) => void;
+  onPreviewScroll?: (topLine: number) => void;
 }
 
 const MAX_MERMAID_CACHE = 50;
@@ -294,9 +306,10 @@ const FrontmatterCard: React.FC<{
   fields: FrontmatterField[];
   title: string;
   expanded: boolean;
+  endLine?: number;
   onToggle: () => void;
-}> = ({ fields, title, expanded, onToggle }) => (
-  <section className="frontmatter-card">
+}> = ({ fields, title, expanded, endLine = 1, onToggle }) => (
+  <section className="frontmatter-card" data-line-start="1" data-line-end={endLine}>
     <button
       type="button"
       className="frontmatter-card-header frontmatter-card-toggle"
@@ -351,8 +364,9 @@ const MdxSummaryCard: React.FC<{
   importsLabel: string;
   exportsLabel: string;
   componentsLabel: string;
-}> = ({ summary, title, importsLabel, exportsLabel, componentsLabel }) => (
-  <section className="mdx-summary-card">
+  dataLineStart?: string;
+}> = ({ summary, title, importsLabel, exportsLabel, componentsLabel, dataLineStart }) => (
+  <section className="mdx-summary-card" data-line-start={dataLineStart}>
     <div className="mdx-summary-card-header">
       <Code2 size={14} />
       <span>{title}</span>
@@ -394,6 +408,102 @@ const MdxSummaryCard: React.FC<{
   </section>
 );
 
+type MarkdownComponents = React.ComponentProps<typeof ReactMarkdown>['components'];
+type RemarkPlugins = React.ComponentProps<typeof ReactMarkdown>['remarkPlugins'];
+type RehypePlugins = React.ComponentProps<typeof ReactMarkdown>['rehypePlugins'];
+
+const HeadingSlugContext = createContext<((node?: object) => string | undefined) | null>(null);
+
+function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+interface PreviewBlockMarkdownProps {
+  markdown: string;
+  headingSlugs: readonly string[];
+  remarkPlugins: RemarkPlugins;
+  rehypePlugins: RehypePlugins;
+  components: MarkdownComponents;
+}
+
+const PreviewBlockMarkdown = React.memo<PreviewBlockMarkdownProps>(
+  ({ markdown, headingSlugs, remarkPlugins, rehypePlugins, components }) => {
+    const cursorRef = useRef(0);
+    const cacheRef = useRef(new WeakMap<object, string>());
+    const slugsRef = useRef(headingSlugs);
+    slugsRef.current = headingSlugs;
+    cursorRef.current = 0;
+
+    const resolveHeadingSlug = useCallback((node?: object): string | undefined => {
+      const slugs = slugsRef.current;
+      if (slugs.length === 0) return undefined;
+      if (node) {
+        const cached = cacheRef.current.get(node);
+        if (cached !== undefined) return cached;
+      }
+      const idx = cursorRef.current;
+      if (idx >= slugs.length) return undefined;
+      const slug = slugs[idx];
+      cursorRef.current = idx + 1;
+      if (node) {
+        cacheRef.current.set(node, slug);
+      }
+      return slug;
+    }, []);
+
+    return (
+      <HeadingSlugContext.Provider value={resolveHeadingSlug}>
+        <ReactMarkdown
+          urlTransform={sanitizeMarkdownUrl}
+          remarkPlugins={remarkPlugins}
+          rehypePlugins={rehypePlugins}
+          components={components}
+        >
+          {markdown}
+        </ReactMarkdown>
+      </HeadingSlugContext.Provider>
+    );
+  },
+  (prev, next) =>
+    prev.markdown === next.markdown &&
+    arraysEqual(prev.headingSlugs, next.headingSlugs) &&
+    prev.remarkPlugins === next.remarkPlugins &&
+    prev.rehypePlugins === next.rehypePlugins &&
+    prev.components === next.components
+);
+
+interface PreviewBlockProps extends PreviewBlockMarkdownProps {
+  startLine: number;
+  endLine: number;
+}
+
+const PreviewBlock = React.memo<PreviewBlockProps>(
+  ({ markdown, startLine, endLine, headingSlugs, remarkPlugins, rehypePlugins, components }) => (
+    <div className="preview-block" data-line-start={startLine} data-line-end={endLine}>
+      <PreviewBlockMarkdown
+        markdown={markdown}
+        headingSlugs={headingSlugs}
+        remarkPlugins={remarkPlugins}
+        rehypePlugins={rehypePlugins}
+        components={components}
+      />
+    </div>
+  ),
+  (prev, next) =>
+    prev.markdown === next.markdown &&
+    prev.startLine === next.startLine &&
+    prev.endLine === next.endLine &&
+    arraysEqual(prev.headingSlugs, next.headingSlugs) &&
+    prev.remarkPlugins === next.remarkPlugins &&
+    prev.rehypePlugins === next.rehypePlugins &&
+    prev.components === next.components
+);
+
 export const Preview: React.FC<PreviewProps> = React.memo(({ 
   content, 
   theme, 
@@ -403,21 +513,64 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
   rootPath,
   baseDir,
   onToggleTask,
-  onNavigateRelativeLink
+  onNavigateRelativeLink,
+  onPreviewScroll
 }) => {
   const { t } = useTranslation();
   const isDark = theme === 'dark' || (theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   const [lightboxImg, setLightboxImg] = useState<{ src: string; alt: string } | null>(null);
   const [frontmatterExpanded, setFrontmatterExpanded] = useState(true);
   const sluggerRef = useRef(createSlugger());
+  const onPreviewScrollRef = useRef(onPreviewScroll);
+  onPreviewScrollRef.current = onPreviewScroll;
+  const scrollRafRef = useRef<number | null>(null);
   const deferredContent = useDeferredValue(content);
   const isMdx = activeFilePath?.toLowerCase().endsWith('.mdx') ?? false;
-  const frontmatter = useMemo(() => parseFrontmatter(deferredContent), [deferredContent]);
-  const mdxPreprocessed = useMemo(
-    () => preprocessMdxForPreview(frontmatter ? frontmatter.body : deferredContent, isMdx),
-    [frontmatter, deferredContent, isMdx]
-  );
-  const renderedMarkdown = mdxPreprocessed.markdown;
+
+  // For MDX files, preprocessing strips top-level imports/exports before splitting blocks,
+  // so lineOffset remains exact for standard Markdown + frontmatter documents.
+  const { frontmatter, lineOffset, mdxPreprocessed, renderedMarkdown, blocks } = useMemo(() => {
+    const fm = parseFrontmatter(deferredContent);
+    const body = fm ? fm.body : deferredContent;
+    let fmLineOffset = 0;
+    if (fm) {
+      const prefixLen = deferredContent.length - fm.body.length;
+      for (let i = 0; i < prefixLen; i++) {
+        if (deferredContent.charCodeAt(i) === 10) fmLineOffset++;
+      }
+    }
+    const mdx = preprocessMdxForPreview(body, isMdx);
+    const md = mdx.markdown;
+    const split = splitMarkdownBlocks(md, fmLineOffset);
+    return {
+      frontmatter: fm,
+      lineOffset: fmLineOffset,
+      mdxPreprocessed: mdx,
+      renderedMarkdown: md,
+      blocks: split.blocks,
+    };
+  }, [deferredContent, isMdx]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    if (!onPreviewScrollRef.current || scrollRafRef.current !== null) return;
+    const container = e.currentTarget;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      if (!container.isConnected) return;
+      const anchors = collectPreviewScrollAnchors(container);
+      const topLine = mapPreviewScrollTopToLine(container.scrollTop, anchors);
+      onPreviewScrollRef.current?.(topLine);
+    });
+  }, []);
   const mathNeeded = useMemo(() => hasMathSyntax(renderedMarkdown), [renderedMarkdown]);
   const [mathPlugins, setMathPlugins] = useState<MathPlugins | null>(() => loadedMathPlugins);
 
@@ -456,8 +609,10 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
 
     const makeHeading =
       (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6') =>
-      ({ node: _node, children, id, ...props }: any) => {
-        const computedId = id || sluggerRef.current(extractCodeText(children)) || undefined;
+      ({ node, children, id, ...props }: any) => {
+        const resolveSlug = useContext(HeadingSlugContext);
+        const computedId =
+          id || resolveSlug?.(node) || sluggerRef.current(extractCodeText(children)) || undefined;
         return (
           <Tag id={computedId} {...props}>
             {children}
@@ -728,13 +883,14 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
   sluggerRef.current = createSlugger();
 
   return (
-    <div className="preview-scroll-container" ref={scrollRef}>
+    <div className="preview-scroll-container" ref={scrollRef} onScroll={handleScroll}>
       <div className="preview-content" style={{ fontSize: `${fontSize}px` }}>
         {frontmatter && (
           <FrontmatterCard
             fields={frontmatter.fields}
             title={t('preview.frontmatterTitle')}
             expanded={frontmatterExpanded}
+            endLine={Math.max(1, lineOffset)}
             onToggle={() => setFrontmatterExpanded((prev) => !prev)}
           />
         )}
@@ -745,16 +901,21 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
             importsLabel={t('preview.mdxImports')}
             exportsLabel={t('preview.mdxExports')}
             componentsLabel={t('preview.mdxComponents')}
+            dataLineStart={frontmatter ? undefined : '1'}
           />
         )}
-        <ReactMarkdown
-          urlTransform={sanitizeMarkdownUrl}
-          remarkPlugins={remarkPlugins}
-          rehypePlugins={rehypePlugins}
-          components={components}
-        >
-          {renderedMarkdown}
-        </ReactMarkdown>
+        {blocks.map((block) => (
+          <PreviewBlock
+            key={block.key}
+            markdown={block.markdown}
+            startLine={block.startLine}
+            endLine={block.endLine}
+            headingSlugs={block.headingSlugs}
+            remarkPlugins={remarkPlugins}
+            rehypePlugins={rehypePlugins}
+            components={components}
+          />
+        ))}
       </div>
 
       {lightboxImg && (

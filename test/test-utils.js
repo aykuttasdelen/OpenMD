@@ -30,6 +30,7 @@ import { parseFrontmatter } from '../src/utils/frontmatterUtils.ts';
 import { preprocessMdxForPreview } from '../src/utils/mdxUtils.ts';
 import { splitMarkdownBlocks } from '../src/utils/previewBlocks.ts';
 import {
+  collectPreviewScrollAnchors,
   mapLineToPreviewScrollTop,
   mapPreviewScrollTopToLine,
   createScrollSyncGuard
@@ -2102,7 +2103,109 @@ export const example = true
   guard.reset();
   assert.strictEqual(guard.claim('editor', 1260), true, 'After reset, opposite source must immediately succeed');
 
+  // collectPreviewScrollAnchors (fast path & fallback path)
+  const mockContainer = {
+    scrollTop: 50,
+    getBoundingClientRect: () => ({ top: 100 }),
+    querySelectorAll: () => [
+      {
+        getAttribute: (name) => (name === 'data-line-start' ? '1' : name === 'data-line-end' ? '4' : null),
+        offsetParent: null, // filled below
+        offsetTop: 36,
+        offsetHeight: 80,
+        getBoundingClientRect: () => ({ top: 0, height: 0 }),
+      },
+      {
+        getAttribute: (name) => (name === 'data-line-start' ? '6' : null),
+        offsetParent: {},
+        offsetTop: 999,
+        offsetHeight: 999,
+        getBoundingClientRect: () => ({ top: 200, height: 120 }),
+      },
+      {
+        getAttribute: () => 'invalid',
+        offsetParent: null,
+        offsetTop: 0,
+        offsetHeight: 0,
+        getBoundingClientRect: () => ({ top: 0, height: 0 }),
+      },
+    ],
+  };
+  const firstEl = mockContainer.querySelectorAll();
+  const mockElements = firstEl;
+  mockElements[0].offsetParent = mockContainer;
+  mockContainer.querySelectorAll = () => mockElements;
+  const collected = collectPreviewScrollAnchors(mockContainer);
+  assert.deepStrictEqual(collected, [
+    { startLine: 1, endLine: 4, offsetTop: 36, height: 80 },
+    { startLine: 6, endLine: 6, offsetTop: 150, height: 120 },
+  ]);
+
   console.log('✓ scrollSync tests passed');
+}
+
+// Test 38: Phase 2 Task 2 - Incremental PreviewBlock & Bidirectional data-line Scroll Sync Contracts
+{
+  assert(
+    /splitMarkdownBlocks/.test(previewSource),
+    'Preview.tsx must import and use splitMarkdownBlocks'
+  );
+  assert(
+    /React\.memo/.test(previewSource) && /PreviewBlock/.test(previewSource),
+    'Preview.tsx must wrap PreviewBlock in React.memo'
+  );
+  assert(
+    /data-line-start/.test(previewSource) && /data-line-end/.test(previewSource),
+    'Preview.tsx must render data-line-start and data-line-end attributes'
+  );
+  assert(
+    /headingSlugs/.test(previewSource),
+    'Preview.tsx must pass and consume precomputed headingSlugs'
+  );
+  assert(
+    /onPreviewScroll\?:\s*\(topLine:\s*number\)\s*=>\s*void/.test(previewSource),
+    'PreviewProps must declare onPreviewScroll?: (topLine: number) => void'
+  );
+  assert(
+    /mapPreviewScrollTopToLine/.test(previewSource) && /requestAnimationFrame/.test(previewSource),
+    'Preview.tsx must throttle scroll handling with requestAnimationFrame and call mapPreviewScrollTopToLine'
+  );
+
+  assert(
+    /getTopVisibleLine:\s*\(\)\s*=>\s*number/.test(editorSource),
+    'EditorHandle must declare getTopVisibleLine: () => number'
+  );
+  assert(
+    /scrollToLineTop:\s*\(line:\s*number\)\s*=>\s*void/.test(editorSource),
+    'EditorHandle must declare scrollToLineTop: (line: number) => void'
+  );
+  assert(
+    /onScrollLine\?:\s*\(line:\s*number\)\s*=>\s*void/.test(editorSource),
+    'EditorProps must declare onScrollLine?: (line: number) => void'
+  );
+  assert(
+    /lineBlockAtHeight/.test(editorSource) && /lineBlockAt\(/.test(editorSource),
+    'Editor.tsx must implement getTopVisibleLine/scrollToLineTop via lineBlockAtHeight and lineBlockAt'
+  );
+  assert(
+    /onScrollLineRef/.test(editorSource) && /requestAnimationFrame/.test(editorSource),
+    'Editor.tsx must throttle onScrollLine with requestAnimationFrame'
+  );
+
+  assert(
+    /createScrollSyncGuard/.test(appSource) && /mapLineToPreviewScrollTop/.test(appSource),
+    'App.tsx must use createScrollSyncGuard and mapLineToPreviewScrollTop for bidirectional scroll sync'
+  );
+  assert(
+    /onScrollLine=\{/.test(appSource) && /onPreviewScroll=\{/.test(appSource),
+    'App.tsx must wire onScrollLine on Editor and onPreviewScroll on Preview'
+  );
+  assert(
+    appSource.split(/\r?\n/).length < 700,
+    `App.tsx must remain strictly < 700 lines, found ${appSource.split(/\r?\n/).length}`
+  );
+
+  console.log('✓ Phase 2 Task 2 source-contract tests passed');
 }
 
 console.log('\nAll automated tests passed successfully! 🎉');

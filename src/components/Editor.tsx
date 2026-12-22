@@ -19,6 +19,8 @@ import { useTranslation } from '../i18n/LanguageContext';
 export interface EditorHandle {
   insertText: (prefix: string, suffix?: string, defaultText?: string) => void;
   scrollToLine: (lineNumber: number) => void;
+  getTopVisibleLine: () => number;
+  scrollToLineTop: (line: number) => void;
   openFind: () => void;
   focus: () => void;
   dropTabState: (docId: string) => void;
@@ -34,7 +36,20 @@ interface EditorProps {
   onImageSaved?: (savedPath: string) => void;
   onChange: (value: string, docId?: string) => void;
   onScroll?: (scrollPercentage: number) => void;
+  onScrollLine?: (line: number) => void;
   onCursorChange?: (line: number, col: number) => void;
+}
+
+function computeTopVisibleLine(view: EditorView): number {
+  const scrollTop = view.scrollDOM.scrollTop;
+  if (scrollTop <= 0) return 1;
+  const block = view.lineBlockAtHeight(scrollTop);
+  const startLine = view.state.doc.lineAt(block.from);
+  const endLine = view.state.doc.lineAt(block.to);
+  const lineSpan = Math.max(1, endLine.number - startLine.number + 1);
+  if (block.height <= 0) return startLine.number;
+  const fraction = Math.max(0, Math.min(1, (scrollTop - block.top) / block.height));
+  return startLine.number + fraction * lineSpan;
 }
 
 export const Editor = forwardRef<EditorHandle, EditorProps>(({
@@ -47,6 +62,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
   onImageSaved,
   onChange,
   onScroll,
+  onScrollLine,
   onCursorChange
 }, ref) => {
   const { t } = useTranslation();
@@ -60,7 +76,9 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
   // Stale closure guards
   const onChangeRef = useRef(onChange);
   const onScrollRef = useRef(onScroll);
+  const onScrollLineRef = useRef(onScrollLine);
   const onCursorChangeRef = useRef(onCursorChange);
+  const scrollRafRef = useRef<number | null>(null);
   const currentDocIdRef = useRef(docId);
   const themeRef = useRef(theme);
   const fontSizeRef = useRef(fontSize);
@@ -75,6 +93,10 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
   useEffect(() => {
     onScrollRef.current = onScroll;
   }, [onScroll]);
+
+  useEffect(() => {
+    onScrollLineRef.current = onScrollLine;
+  }, [onScrollLine]);
 
   useEffect(() => {
     onCursorChangeRef.current = onCursorChange;
@@ -147,6 +169,23 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
       }
     },
 
+    getTopVisibleLine: () => {
+      const view = viewRef.current;
+      return view ? computeTopVisibleLine(view) : 1;
+    },
+
+    scrollToLineTop: (line: number) => {
+      const view = viewRef.current;
+      if (!view) return;
+      const totalLines = view.state.doc.lines;
+      const clamped = Math.max(1, Math.min(totalLines, Number.isFinite(line) ? line : 1));
+      const intLine = Math.floor(clamped);
+      const frac = clamped - intLine;
+      const lineObj = view.state.doc.line(intLine);
+      const block = view.lineBlockAt(lineObj.from);
+      view.scrollDOM.scrollTop = Math.max(0, block.top + frac * block.height);
+    },
+
     openFind: () => {
       const view = viewRef.current;
       if (!view) return;
@@ -207,12 +246,21 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
 
     const domHandlers = EditorView.domEventHandlers({
       scroll: (event) => {
-        if (!onScrollRef.current) return;
-        const target = event.target as HTMLElement;
-        const maxScroll = target.scrollHeight - target.clientHeight;
-        if (maxScroll > 0) {
-          const percentage = target.scrollTop / maxScroll;
-          onScrollRef.current(percentage);
+        if (onScrollRef.current) {
+          const target = event.target as HTMLElement;
+          const maxScroll = target.scrollHeight - target.clientHeight;
+          if (maxScroll > 0) {
+            const percentage = target.scrollTop / maxScroll;
+            onScrollRef.current(percentage);
+          }
+        }
+        if (onScrollLineRef.current && scrollRafRef.current === null) {
+          scrollRafRef.current = requestAnimationFrame(() => {
+            scrollRafRef.current = null;
+            const view = viewRef.current;
+            if (!view) return;
+            onScrollLineRef.current?.(computeTopVisibleLine(view));
+          });
         }
       },
       paste: (event, view) => {
@@ -372,6 +420,10 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
     viewRef.current = view;
 
     return () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
       view.destroy();
       viewRef.current = null;
     };
