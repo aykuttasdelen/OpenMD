@@ -261,7 +261,6 @@ function findClosingDelimiter(
   const delimLen = delim.length;
   const checkWordBoundary = ch === '_';
   let j = contentStart;
-  let skippedDoubleBracket = false;
 
   while (j <= end - delimLen) {
     const curr = line[j];
@@ -284,11 +283,12 @@ function findClosingDelimiter(
       }
     }
     if (curr === '[') {
+      if (j + 1 < end && line[j + 1] === '[') {
+        j += 2;
+        continue;
+      }
       const link = matchLinkAt(line, j, end, memo);
-      if (link) {
-        if (j + 1 < end && line[j + 1] === '[') {
-          skippedDoubleBracket = true;
-        }
+      if (link && link.closeBracket > j + 1) {
         j = link.urlClose + 1;
         continue;
       }
@@ -328,12 +328,10 @@ function findClosingDelimiter(
     j++;
   }
 
-  if (!skippedDoubleBracket) {
-    memo.noCloseFrom.set(
-      noCloseKey,
-      failedFrom !== undefined ? Math.min(failedFrom, contentStart) : contentStart
-    );
-  }
+  memo.noCloseFrom.set(
+    noCloseKey,
+    failedFrom !== undefined ? Math.min(failedFrom, contentStart) : contentStart
+  );
   return -1;
 }
 

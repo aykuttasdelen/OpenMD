@@ -3464,7 +3464,10 @@ export const example = true
     '~~a '.repeat(2500),
     '*a '.repeat(500) + '[b '.repeat(500),
     '[a](b '.repeat(2500),
-    '[ [a](https://example.com) and [ ]'
+    '*a '.repeat(2500) + '[[b](u)](v)',
+    '[ [a](https://example.com) and [ ]',
+    '*a [](*b*)',
+    '**a [](*b*)'
   ];
   const stressStart = performance.now();
   const stressRes = computeLivePreviewDecorations(adversarialLines, new Set(), false);
@@ -3473,12 +3476,30 @@ export const example = true
   assert(
     stressRes.some(
       (d) =>
-        d.lineNumber === 8 &&
+        d.lineNumber === 9 &&
         d.className === 'cm-lp-link' &&
-        adversarialLines[7].slice(d.from, d.to) === 'a' &&
+        adversarialLines[8].slice(d.from, d.to) === 'a' &&
         d.href === 'https://example.com'
     ),
     'Inner [a](https://example.com) inside unclosed outer [ must still parse accurately'
+  );
+  assert(
+    stressRes.some(
+      (d) =>
+        d.lineNumber === 10 &&
+        d.className === 'cm-lp-em' &&
+        adversarialLines[9].slice(d.from, d.to) === 'a []('
+    ),
+    'Unclosed *a before empty-label [](*b*) must not suppress italic match on *'
+  );
+  assert(
+    stressRes.some(
+      (d) =>
+        d.lineNumber === 11 &&
+        d.className === 'cm-lp-em' &&
+        adversarialLines[10].slice(d.from, d.to) === 'b'
+    ),
+    'Unclosed **a before empty-label [](*b*) must decorate *b* as italic'
   );
   assert(
     stressElapsedMs < 200,
