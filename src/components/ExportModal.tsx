@@ -184,10 +184,34 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     try {
       setExporting(true);
       const fullHTML = await getStandaloneExportHTML();
+      const api = window.openmdAPI ?? window.electronAPI;
 
-      if (window.electronAPI) {
+      if (api) {
         const defaultName = `${documentTitle.replace(/\.mdx?$/i, '')}.pdf`;
-        await window.electronAPI.exportPDF(fullHTML, defaultName);
+        if (api.exportPdfNative) {
+          try {
+            const savedPath = await api.exportPdfNative(fullHTML, defaultName, defaultDir, {
+              paperSize,
+              orientation,
+              margins,
+            });
+            if (savedPath) {
+              setLastSavedPath(savedPath);
+              setStatus({ kind: 'info', text: t('export.pdfSuccess', { path: savedPath }) });
+            } else {
+              setLastSavedPath(null);
+              setStatus({ kind: 'info', text: t('export.pdfCanceled') });
+            }
+            return;
+          } catch (nativeErr) {
+            console.warn('Native PDF export failed, falling back to print sheet:', nativeErr);
+            await api.exportPDF(fullHTML, defaultName);
+            setLastSavedPath(null);
+            setStatus({ kind: 'info', text: t('export.pdfFallback') });
+            return;
+          }
+        }
+        await api.exportPDF(fullHTML, defaultName);
         setLastSavedPath(null);
         setStatus({ kind: 'info', text: t('export.pdfPrompt') });
       } else {
@@ -285,7 +309,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               {lastSavedPath && (
                 <button
                   className="btn-secondary"
-                  onClick={() => window.electronAPI?.showInFolder?.(lastSavedPath)}
+                  onClick={() => (window.openmdAPI ?? window.electronAPI)?.showInFolder?.(lastSavedPath)}
                   style={{ alignSelf: 'flex-start', fontSize: 12, padding: '4px 10px', display: 'flex', alignItems: 'center', gap: 6 }}
                 >
                   <FolderOpen size={13} />

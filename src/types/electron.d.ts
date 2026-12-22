@@ -175,6 +175,12 @@ export interface WorkspaceFileListResult {
   truncated: boolean;
 }
 
+export interface PdfExportOptions {
+  paperSize: 'A4' | 'Letter';
+  orientation: 'portrait' | 'landscape';
+  margins: 'narrow' | 'normal' | 'wide';
+}
+
 export interface ElectronAPI {
   readFile: (filePath: string) => Promise<string>;
   writeFile: (filePath: string, content: string, saveSource?: SaveSource) => Promise<boolean>;
@@ -194,6 +200,12 @@ export interface ElectronAPI {
   openExternalUrl: (url: string) => Promise<void>;
   getAvailablePath: (dirPath: string, fileName: string) => Promise<string>;
   exportPDF: (htmlContent?: string, defaultTitle?: string) => Promise<boolean>;
+  exportPdfNative?: (
+    htmlContent: string,
+    defaultName?: string,
+    defaultDir?: string | null,
+    options?: PdfExportOptions
+  ) => Promise<string | null>;
   saveHTMLFile: (htmlContent: string, defaultName?: string, defaultDir?: string | null) => Promise<string | null>;
   getAppVersion: () => Promise<string>;
   getAppDiagnostics: () => Promise<AppDiagnostics>;

@@ -393,6 +393,7 @@ pub fn run() {
             dialogs::save_file_dialog,
             dialogs::open_directory_dialog,
             export_ops::save_html,
+            export_ops::export_pdf_native,
             ocr_ops::process_pdf_ocr,
             history_ops::history_get_settings,
             history_ops::history_update_settings,

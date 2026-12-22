@@ -2916,6 +2916,24 @@ export const example = true
   assert(appSource.split(/\r?\n/).length < 700, `App.tsx must remain < 700 lines, found ${appSource.split(/\r?\n/).length}`);
 
   console.log('✓ Phase 2 Task 5 HTML pagination templates & Rich Text Copy tests passed');
+
+  // Task 6 i18n & source contracts (Native PDF export + graceful fallback)
+  const requiredTask6Keys = [
+    'export.pdfDesc',
+    'export.pdfSuccess',
+    'export.pdfCanceled',
+    'export.pdfFallback',
+    'export.showInFinder',
+  ];
+  for (const key of requiredTask6Keys) {
+    assert(translations.tr[key]?.length > 0, `Turkish key "${key}" must exist`);
+    assert(translations.en[key]?.length > 0, `English key "${key}" must exist`);
+  }
+  assert(!translations.tr['export.pdfDesc'].includes('A4'), 'Turkish export.pdfDesc must not hardcode A4');
+  assert(!translations.en['export.pdfDesc'].includes('A4'), 'English export.pdfDesc must not hardcode A4');
+  assert(exportModalSource.includes('exportPdfNative'), 'ExportModal.tsx must prefer exportPdfNative');
+  assert(exportModalSource.includes('exportPDF'), 'ExportModal.tsx must retain exportPDF fallback');
+  console.log('✓ Phase 2 Task 6 native PDF exporter i18n & source contract tests passed');
 }
 
 console.log('\nAll automated tests passed successfully! 🎉');

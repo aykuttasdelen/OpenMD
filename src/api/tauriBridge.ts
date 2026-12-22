@@ -22,6 +22,7 @@ import {
   ExternalChangeEvent,
   WorkspaceSearchResult,
   WorkspaceFileListResult,
+  PdfExportOptions,
 } from '../types/electron';
 import { escapeHtml, getExternalLinkHref } from '../utils/markdownUtils';
 
@@ -296,6 +297,20 @@ export const tauriAPI = {
       htmlContent,
       defaultName: defaultName || null,
       defaultDir: defaultDir || null,
+    });
+  },
+
+  exportPdfNative: async (
+    htmlContent: string,
+    defaultName?: string,
+    defaultDir?: string | null,
+    options?: PdfExportOptions
+  ): Promise<string | null> => {
+    return invoke<string | null>('export_pdf_native', {
+      htmlContent,
+      defaultName: defaultName || null,
+      defaultDir: defaultDir || null,
+      options: options || null,
     });
   },
 

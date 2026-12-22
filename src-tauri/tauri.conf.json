@@ -53,7 +53,9 @@
     ],
     "resources": [
       "native/ocr_engine",
-      "native/ocr_engine.swift"
+      "native/ocr_engine.swift",
+      "native/pdf_exporter",
+      "native/pdf_exporter.swift"
     ],
     "icon": [
       "icons/32x32.png",
