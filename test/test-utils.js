@@ -2205,6 +2205,36 @@ export const example = true
     `App.tsx must remain strictly < 700 lines, found ${appSource.split(/\r?\n/).length}`
   );
 
+  assert(
+    /const\s+onToggleTaskRef\s*=\s*useRef\(onToggleTask\)/.test(previewSource) &&
+      /const\s+onNavigateRelativeLinkRef\s*=\s*useRef\(onNavigateRelativeLink\)/.test(previewSource),
+    'Preview.tsx must store onToggleTask and onNavigateRelativeLink in refs'
+  );
+  const componentsMemoDepsMatch = previewSource.match(
+    /const\s+components\s*=\s*useMemo\([\s\S]*?\n\s*\},\s*\[([^\]]*)\]\s*\);/
+  );
+  assert(componentsMemoDepsMatch, 'Preview.tsx must define components via useMemo');
+  const componentsMemoDeps = componentsMemoDepsMatch[1];
+  assert(
+    !/\bonToggleTask\b/.test(componentsMemoDeps) && !/\bonNavigateRelativeLink\b/.test(componentsMemoDeps),
+    `components useMemo deps must NOT include raw onToggleTask or onNavigateRelativeLink, got: [${componentsMemoDeps}]`
+  );
+  assert(
+    /\bhasToggleTask\b/.test(componentsMemoDeps) && /\bhasNavigateRelativeLink\b/.test(componentsMemoDeps),
+    `components useMemo deps must include hasToggleTask and hasNavigateRelativeLink, got: [${componentsMemoDeps}]`
+  );
+  assert(
+    /prevHeadingSlugsRef\.current\s*!==\s*headingSlugs/.test(previewSource) &&
+      /cacheRef\.current\s*=\s*new\s+WeakMap/.test(previewSource),
+    'PreviewBlockMarkdown must reset cacheRef WeakMap when headingSlugs changes'
+  );
+  const indexCssSource = await fs.readFile(path.resolve('src/index.css'), 'utf-8');
+  assert(
+    /<div\s+className="preview-table-wrapper"><table>\{children\}<\/table><\/div>/.test(previewSource) &&
+      /\.preview-table-wrapper\s*\{[^}]*overflow-x:\s*auto;[^}]*margin:\s*1\.4em\s+0;/s.test(indexCssSource),
+    'Preview.tsx and index.css must style table wrapper via .preview-table-wrapper class'
+  );
+
   console.log('✓ Phase 2 Task 2 source-contract tests passed');
 }
 

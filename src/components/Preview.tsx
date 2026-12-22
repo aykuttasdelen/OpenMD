@@ -435,6 +435,11 @@ const PreviewBlockMarkdown = React.memo<PreviewBlockMarkdownProps>(
   ({ markdown, headingSlugs, remarkPlugins, rehypePlugins, components }) => {
     const cursorRef = useRef(0);
     const cacheRef = useRef(new WeakMap<object, string>());
+    const prevHeadingSlugsRef = useRef(headingSlugs);
+    if (prevHeadingSlugsRef.current !== headingSlugs) {
+      cacheRef.current = new WeakMap<object, string>();
+      prevHeadingSlugsRef.current = headingSlugs;
+    }
     const slugsRef = useRef(headingSlugs);
     slugsRef.current = headingSlugs;
     cursorRef.current = 0;
@@ -523,6 +528,12 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
   const sluggerRef = useRef(createSlugger());
   const onPreviewScrollRef = useRef(onPreviewScroll);
   onPreviewScrollRef.current = onPreviewScroll;
+  const onToggleTaskRef = useRef(onToggleTask);
+  onToggleTaskRef.current = onToggleTask;
+  const onNavigateRelativeLinkRef = useRef(onNavigateRelativeLink);
+  onNavigateRelativeLinkRef.current = onNavigateRelativeLink;
+  const hasToggleTask = Boolean(onToggleTask);
+  const hasNavigateRelativeLink = Boolean(onNavigateRelativeLink);
   const scrollRafRef = useRef<number | null>(null);
   const deferredContent = useDeferredValue(content);
   const isMdx = activeFilePath?.toLowerCase().endsWith('.mdx') ?? false;
@@ -690,7 +701,7 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
         }
 
         const relativeLink =
-          typeof href === 'string' && onNavigateRelativeLink
+          typeof href === 'string' && hasNavigateRelativeLink
             ? parseRelativeMarkdownLink(href, activeFilePath)
             : null;
         if (relativeLink) {
@@ -700,7 +711,7 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
               href={href}
               onClick={(e) => {
                 e.preventDefault();
-                onNavigateRelativeLink?.(relativeLink.targetPath, relativeLink.hash);
+                onNavigateRelativeLinkRef.current?.(relativeLink.targetPath, relativeLink.hash);
               }}
             >
               {children}
@@ -728,17 +739,17 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
               type="checkbox"
               checked={Boolean(checked)}
               onChange={(e) => {
-                if (!onToggleTask) return;
+                if (!onToggleTaskRef.current) return;
                 const container = e.currentTarget.closest('.preview-scroll-container');
                 const checkboxes = container
                   ? Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
                   : [];
                 const currentIndex = checkboxes.indexOf(e.currentTarget);
                 if (currentIndex >= 0) {
-                  onToggleTask(currentIndex, e.target.checked);
+                  onToggleTaskRef.current(currentIndex, e.target.checked);
                 }
               }}
-              style={{ cursor: onToggleTask ? 'pointer' : 'default', marginRight: 8 }}
+              style={{ cursor: hasToggleTask ? 'pointer' : 'default', marginRight: 8 }}
             />
           );
         }
@@ -871,14 +882,10 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
 
       // Table wrapper
       table({ children }: any) {
-        return (
-          <div style={{ overflowX: 'auto', margin: '1.4em 0' }}>
-            <table>{children}</table>
-          </div>
-        );
+        return <div className="preview-table-wrapper"><table>{children}</table></div>;
       }
     };
-  }, [isDark, activeFilePath, baseDir, rootPath, onToggleTask, onNavigateRelativeLink, t]);
+  }, [isDark, activeFilePath, baseDir, rootPath, hasToggleTask, hasNavigateRelativeLink, t]);
 
   sluggerRef.current = createSlugger();
 

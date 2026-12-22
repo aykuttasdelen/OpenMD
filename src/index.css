@@ -811,6 +811,11 @@ body.is-resizing iframe {
 .callout-caution .callout-header { color: #f87171; }
 
 /* Markdown Tables */
+.preview-table-wrapper {
+  overflow-x: auto;
+  margin: 1.4em 0;
+}
+
 .preview-content table {
   width: 100%;
   border-collapse: separate;
@@ -819,6 +824,10 @@ body.is-resizing iframe {
   border-radius: var(--radius-md);
   overflow: hidden;
   border: 1px solid var(--border-default);
+}
+
+.preview-content .preview-table-wrapper > table {
+  margin: 0;
 }
 
 .preview-content th {
