@@ -3060,6 +3060,97 @@ export const example = true
   console.log('✓ Phase 2 Task 7 gate (zero-bloat deps, structural guards, README docs) passed');
 }
 
+// Test 45: Phase 2 Final Fix Wave (Zen banners, lightbox Escape, block chunking, resizer reset persistence)
+{
+  // 1. Zen mode banner CSS hit-testing & hiding
+  assert(
+    /\.app-container\.zen-mode\s+\.default-save-banner\s*\{[^}]*display:\s*none\s*!important;/.test(indexCssContent),
+    'src/index.css must hide .default-save-banner in Zen Mode'
+  );
+  assert(
+    /\.app-container\.zen-mode\s+\.external-change-banner\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*65;/s.test(indexCssContent),
+    'src/index.css must keep .external-change-banner clickable above .titlebar (z-index: 65) in Zen Mode'
+  );
+
+  // 2. Preview lightbox Escape capture-phase handler
+  assert(
+    /if\s*\(!lightboxImg\)\s*return;[\s\S]*e\.key\s*===\s*['"]Escape['"][\s\S]*e\.preventDefault\(\);[\s\S]*e\.stopPropagation\(\);[\s\S]*setLightboxImg\(null\);[\s\S]*window\.addEventListener\(\s*['"]keydown['"]\s*,\s*\w+\s*,\s*true\s*\)/.test(previewSource),
+    'Preview.tsx must handle Escape in capture phase while lightboxImg is open'
+  );
+
+  // 3. Non-prose blocks (fenced code / display math) must NOT receive appended defs
+  const nonProseDefsDoc = [
+    '```md',
+    'Example [omd] and footnote[^fn1].',
+    '```',
+    '',
+    '$$',
+    '[omd] + [^fn1]',
+    '$$',
+    '',
+    'Prose using [omd] and [^fn1].',
+    '',
+    '[omd]: https://openmd.example',
+    '[^fn1]: Footnote detail'
+  ].join('\n');
+  const nonProseDefsRes = splitMarkdownBlocks(nonProseDefsDoc);
+  assert.strictEqual(nonProseDefsRes.blocks.length, 3, 'Expected fence, math, and prose blocks');
+  assert(
+    !nonProseDefsRes.blocks[0].markdown.includes('[omd]:') && !nonProseDefsRes.blocks[0].markdown.includes('[^fn1]:'),
+    'Fenced code block must NOT receive appended ref-link or footnote definitions'
+  );
+  assert(
+    !nonProseDefsRes.blocks[1].markdown.includes('[omd]:') && !nonProseDefsRes.blocks[1].markdown.includes('[^fn1]:'),
+    'Display math block must NOT receive appended ref-link or footnote definitions'
+  );
+  assert(
+    nonProseDefsRes.blocks[2].markdown.includes('[omd]: https://openmd.example') &&
+      nonProseDefsRes.blocks[2].markdown.includes('[^fn1]: Footnote detail'),
+    'Prose paragraph must still receive matched ref-link and footnote definitions'
+  );
+
+  // 4. Single-line $$x$$ with trailing text must NOT swallow subsequent blocks
+  const trailingMathDoc = [
+    '$$x$$ trailing text',
+    '',
+    'Next paragraph',
+    '',
+    '$$a$$ + $$b$$',
+    'Following line',
+    '',
+    '$$',
+    'a + b',
+    '$$',
+    '',
+    'After multiline math'
+  ].join('\n');
+  const trailingMathRes = splitMarkdownBlocks(trailingMathDoc);
+  assert.strictEqual(trailingMathRes.blocks.length, 6, 'Single-line $$ with trailing text must not swallow next blocks');
+  assert.strictEqual(trailingMathRes.blocks[0].markdown, '$$x$$ trailing text');
+  assert.strictEqual(trailingMathRes.blocks[1].markdown, 'Next paragraph');
+  assert.strictEqual(trailingMathRes.blocks[2].markdown, '$$a$$ + $$b$$');
+  assert.strictEqual(trailingMathRes.blocks[3].markdown, 'Following line');
+  assert.strictEqual(trailingMathRes.blocks[4].markdown, '$$\na + b\n$$');
+  assert.strictEqual(trailingMathRes.blocks[5].markdown, 'After multiline math');
+
+  // 5. Resizer double-click reset persistence
+  const prefsSource = await fs.readFile(path.resolve('src/hooks/useEditorPreferences.ts'), 'utf-8');
+  assert(
+    /const\s+resetSplitRatio\s*=\s*useCallback\([\s\S]*setSplitRatio\(50\);[\s\S]*writeStorage\(STORAGE_KEYS\.SPLIT_RATIO,\s*'50'\)/.test(prefsSource),
+    'useEditorPreferences.ts must define resetSplitRatio persisting 50 to localStorage'
+  );
+  assert(
+    /const\s+resetSidebarWidth\s*=\s*useCallback\([\s\S]*setSidebarWidth\(260\);[\s\S]*writeStorage\(STORAGE_KEYS\.SIDEBAR_WIDTH,\s*'260'\)/.test(prefsSource),
+    'useEditorPreferences.ts must define resetSidebarWidth persisting 260 to localStorage'
+  );
+  assert(
+    appSource.includes('onDoubleClick={resetSidebarWidth}') && appSource.includes('onDoubleClick={resetSplitRatio}'),
+    'App.tsx must wire resetSidebarWidth and resetSplitRatio to resizer onDoubleClick'
+  );
+
+  console.log('✓ Phase 2 Final Fix Wave regression tests passed');
+}
+
 console.log('\nAll automated tests passed successfully! 🎉');
 
 

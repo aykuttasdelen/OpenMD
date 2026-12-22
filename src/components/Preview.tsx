@@ -571,6 +571,19 @@ export const Preview: React.FC<PreviewProps> = React.memo(({
     };
   }, []);
 
+  useEffect(() => {
+    if (!lightboxImg) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setLightboxImg(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [lightboxImg]);
+
   const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
     if (!onPreviewScrollRef.current || scrollRafRef.current !== null) return;
     const container = e.currentTarget;

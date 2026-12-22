@@ -56,7 +56,7 @@ export const App: React.FC = () => {
     scrollSyncEnabled, toggleScrollSync,
     typewriterMode, toggleTypewriterMode,
     zenMode, setZenMode, toggleZenMode,
-    splitRatio, setSplitRatio, sidebarWidth, setSidebarWidth, dragTarget, setDragTarget,
+    splitRatio, resetSplitRatio, sidebarWidth, resetSidebarWidth, dragTarget, setDragTarget,
   } = useEditorPreferences({ splitPaneRef });
 
   const [viewMode, setViewMode] = useState<ViewMode>('split');
@@ -479,7 +479,7 @@ export const App: React.FC = () => {
           <div
             className={`sidebar-resizer ${dragTarget === 'sidebar' ? 'dragging' : ''}`}
             onMouseDown={(e) => { e.preventDefault(); setDragTarget('sidebar'); }}
-            onDoubleClick={() => setSidebarWidth(260)}
+            onDoubleClick={resetSidebarWidth}
             title="Sidebar Width"
           />
         )}
@@ -552,7 +552,7 @@ export const App: React.FC = () => {
               <div
                 className={`split-resizer ${dragTarget === 'split' ? 'dragging' : ''}`}
                 onMouseDown={(e) => { e.preventDefault(); setDragTarget('split'); }}
-                onDoubleClick={() => setSplitRatio(50)}
+                onDoubleClick={resetSplitRatio}
               >
                 <div className="split-resizer-line" />
               </div>

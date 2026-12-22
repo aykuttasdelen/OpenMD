@@ -24,6 +24,7 @@ interface RawBlock {
   startLine: number;
   endLine: number;
   headingSlugs: string[];
+  isProse: boolean;
 }
 
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
@@ -370,7 +371,12 @@ export function splitMarkdownBlocks(content: string, lineOffset = 0): SplitBlock
   const refIndexMap = new Map<string, number>();
   const footnoteIndexMap = new Map<string, number>();
 
-  const pushBlock = (startIdx: number, endIdx: number, headingSlugs: string[] = []): void => {
+  const pushBlock = (
+    startIdx: number,
+    endIdx: number,
+    headingSlugs: string[] = [],
+    isProse = true
+  ): void => {
     const slice: string[] = [];
     for (let k = startIdx; k <= endIdx; k++) {
       slice.push(stripCr(lines[k]));
@@ -380,6 +386,7 @@ export function splitMarkdownBlocks(content: string, lineOffset = 0): SplitBlock
       startLine: lineOffset + startIdx + 1,
       endLine: lineOffset + endIdx + 1,
       headingSlugs,
+      isProse,
     });
   };
 
@@ -402,7 +409,7 @@ export function splitMarkdownBlocks(content: string, lineOffset = 0): SplitBlock
       const rest = fenceMatch[2];
       // Inline single-line fence like ```js code``` stays single-line
       if (fenceChar === '`' && rest.includes(fence)) {
-        pushBlock(i, i);
+        pushBlock(i, i, [], false);
         i++;
         continue;
       }
@@ -413,15 +420,15 @@ export function splitMarkdownBlocks(content: string, lineOffset = 0): SplitBlock
           break;
         }
       }
-      pushBlock(i, endIdx);
+      pushBlock(i, endIdx, [], false);
       i = endIdx + 1;
       continue;
     }
 
     // 2. Display math block ($$ ... $$)
     if (trimmed.startsWith('$$')) {
-      if (trimmed.length > 2 && trimmed.endsWith('$$')) {
-        pushBlock(i, i);
+      if (trimmed.slice(2).includes('$$')) {
+        pushBlock(i, i, [], false);
         i++;
         continue;
       }
@@ -433,7 +440,7 @@ export function splitMarkdownBlocks(content: string, lineOffset = 0): SplitBlock
           break;
         }
       }
-      pushBlock(i, endIdx);
+      pushBlock(i, endIdx, [], false);
       i = endIdx + 1;
       continue;
     }
@@ -613,7 +620,7 @@ export function splitMarkdownBlocks(content: string, lineOffset = 0): SplitBlock
     if (IMPORT_START_RE.test(trimmed)) {
       const stmtEnd = tryConsumeMultilineStatement(lines, i, trimmed, isImportComplete);
       if (stmtEnd !== -1) {
-        pushBlock(i, stmtEnd);
+        pushBlock(i, stmtEnd, [], false);
         i = stmtEnd + 1;
         continue;
       }
@@ -621,7 +628,7 @@ export function splitMarkdownBlocks(content: string, lineOffset = 0): SplitBlock
     if (EXPORT_START_RE.test(trimmed)) {
       const stmtEnd = tryConsumeMultilineStatement(lines, i, trimmed, isExportComplete);
       if (stmtEnd !== -1) {
-        pushBlock(i, stmtEnd);
+        pushBlock(i, stmtEnd, [], false);
         i = stmtEnd + 1;
         continue;
       }
@@ -675,7 +682,7 @@ export function splitMarkdownBlocks(content: string, lineOffset = 0): SplitBlock
     const baseHash = hashBlockKey(raw.rawMarkdown);
     const occ = seenKeys.get(baseHash) ?? 0;
     seenKeys.set(baseHash, occ + 1);
-    const markdown = hasDefs
+    const markdown = hasDefs && raw.isProse
       ? appendMatchedDefs(raw.rawMarkdown, definitions, refIndexMap, footnoteIndexMap)
       : raw.rawMarkdown;
 

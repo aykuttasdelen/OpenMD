@@ -233,6 +233,14 @@ export function useEditorPreferences(options?: UseEditorPreferencesOptions) {
   const toggleZenMode = useCallback(() => setZenMode((prev) => !prev), []);
   const toggleScrollSync = useCallback(() => setScrollSyncEnabled((prev) => !prev), []);
   const toggleTypewriterMode = useCallback(() => setTypewriterMode((prev) => !prev), []);
+  const resetSplitRatio = useCallback(() => {
+    setSplitRatio(50);
+    writeStorage(STORAGE_KEYS.SPLIT_RATIO, '50');
+  }, []);
+  const resetSidebarWidth = useCallback(() => {
+    setSidebarWidth(260);
+    writeStorage(STORAGE_KEYS.SIDEBAR_WIDTH, '260');
+  }, []);
 
   return {
     theme,
@@ -262,8 +270,10 @@ export function useEditorPreferences(options?: UseEditorPreferencesOptions) {
     toggleZenMode,
     splitRatio,
     setSplitRatio,
+    resetSplitRatio,
     sidebarWidth,
     setSidebarWidth,
+    resetSidebarWidth,
     dragTarget,
     setDragTarget,
   };

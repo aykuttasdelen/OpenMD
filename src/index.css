@@ -2482,6 +2482,15 @@ body.is-resizing iframe {
   opacity: 1;
 }
 
+.app-container.zen-mode .default-save-banner {
+  display: none !important;
+}
+
+.app-container.zen-mode .external-change-banner {
+  position: relative;
+  z-index: 65;
+}
+
 .zen-exit-pill {
   position: fixed;
   top: 58px;
