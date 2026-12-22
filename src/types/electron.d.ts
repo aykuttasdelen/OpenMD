@@ -23,7 +23,7 @@ export interface OutlineItem {
   line: number;
 }
 
-export type ViewMode = 'editor' | 'split' | 'preview';
+export type ViewMode = 'editor' | 'split' | 'preview' | 'live';
 export type ThemeMode = 'dark' | 'light' | 'auto';
 
 export interface OCRProgress {

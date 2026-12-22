@@ -1052,6 +1052,7 @@ assert(/historyUnavailable/.test(statusBarSource), 'StatusBar must support histo
 assert(/autoSaveError/.test(statusBarSource), 'StatusBar must support autoSaveError warning badge');
 
 const appSource = await fs.readFile(path.resolve('src/App.tsx'), 'utf-8');
+const useAppCommandsSource = await fs.readFile(path.resolve('src/hooks/useAppCommands.tsx'), 'utf-8');
 const useTabsSource = await fs.readFile(path.resolve('src/hooks/useTabs.ts'), 'utf-8');
 const useWorkspaceSource = await fs.readFile(path.resolve('src/hooks/useWorkspace.ts'), 'utf-8');
 const useHistorySource = await fs.readFile(path.resolve('src/hooks/useHistory.ts'), 'utf-8');
@@ -1078,14 +1079,17 @@ assert(/savedContent:\s*''/.test(handleNewFileBody), 'handleNewFile must set sav
 assert(/isModified:\s*false/.test(handleNewFileBody), 'handleNewFile must initialize untouched drafts as isModified: false');
 
 // Verify single-registration IPC listener effects ([] deps)
-const ipcEffectPatterns = [
+const appIpcEffectPatterns = [
   { name: 'onWindowClosing', regex: /onWindowClosing\([\s\S]*?\n  \}, \[\]\);/ },
-  { name: 'onMenuCommand', regex: /onMenuCommand\([\s\S]*?\n  \}, \[\]\);/ },
   { name: 'onFileDrop', regex: /onFileDrop\([\s\S]*?\n  \}, \[\]\);/ }
 ];
-for (const { name, regex } of ipcEffectPatterns) {
+for (const { name, regex } of appIpcEffectPatterns) {
   assert(regex.test(appSource), `App.tsx ${name} effect must register once with [] deps`);
 }
+assert(
+  /onMenuCommand\([\s\S]*?\n  \}, \[\]\);/.test(useAppCommandsSource),
+  'useAppCommands.tsx onMenuCommand effect must register once with [] deps'
+);
 console.log('✓ Task 7 ErrorBoundary, StatusBar isolation, Editor dropTabState, and App.tsx hardening test passed');
 
 // Test 26: Pre-hydration tab merging & safe migration persistence (Task 7 Fix Round 1)
@@ -1207,15 +1211,15 @@ assert(/"command-palette"[\s\S]*?Some\("CmdOrCtrl\+P"\)/.test(menuRsSource), 'me
 assert(/"format-link"[\s\S]*?Some\("CmdOrCtrl\+K"\)/.test(menuRsSource), 'menu.rs must bind format-link to CmdOrCtrl+K');
 assert(/"export-html"[\s\S]*?Some\("CmdOrCtrl\+E"\)/.test(menuRsSource), 'menu.rs must bind export-html to CmdOrCtrl+E');
 
-const keyDownMatch = appSource.match(/const handleKeyDown = \(e: KeyboardEvent\) => \{([\s\S]*?)\n    \};/);
-assert(keyDownMatch, 'Could not locate handleKeyDown in App.tsx');
+const keyDownMatch = useAppCommandsSource.match(/const handleKeyDown = \(e: KeyboardEvent\) => \{([\s\S]*?)\n    \};/);
+assert(keyDownMatch, 'Could not locate handleKeyDown in useAppCommands.tsx');
 const keyDownBody = keyDownMatch[1];
 const electronGuardIdx = keyDownBody.indexOf('if (isElectron) return;');
 const settingsShortcutIdx = keyDownBody.indexOf("e.key === ','");
-assert(electronGuardIdx !== -1 && settingsShortcutIdx !== -1 && electronGuardIdx < settingsShortcutIdx, 'App.tsx must guard if (isElectron) return; before Cmd+,');
-assert(/e\.key\.toLowerCase\(\)\s*===\s*'p'[\s\S]*?setCommandPaletteOpen/.test(keyDownBody), 'App.tsx web fallback must map Cmd+P/Cmd+Shift+P to Command Palette');
-assert(/e\.key\.toLowerCase\(\)\s*===\s*'k'[\s\S]*?handleInsertFormat\('\[',\s*'\]\(https:\/\/example\.com\)',\s*'link'\)/.test(keyDownBody), 'App.tsx web fallback must map Cmd+K to Insert Link');
-assert(/e\.key\.toLowerCase\(\)\s*===\s*'e'[\s\S]*?setExportModalOpen/.test(keyDownBody), 'App.tsx web fallback must map Cmd+E to Export Modal');
+assert(electronGuardIdx !== -1 && settingsShortcutIdx !== -1 && electronGuardIdx < settingsShortcutIdx, 'useAppCommands.tsx must guard if (isElectron) return; before Cmd+,');
+assert(/e\.key\.toLowerCase\(\)\s*===\s*'p'[\s\S]*?setCommandPaletteOpen/.test(keyDownBody), 'useAppCommands.tsx web fallback must map Cmd+P/Cmd+Shift+P to Command Palette');
+assert(/e\.key\.toLowerCase\(\)\s*===\s*'k'[\s\S]*?handleInsertFormat\('\[',\s*'\]\(https:\/\/example\.com\)',\s*'link'\)/.test(keyDownBody), 'useAppCommands.tsx web fallback must map Cmd+K to Insert Link');
+assert(/e\.key\.toLowerCase\(\)\s*===\s*'e'[\s\S]*?setExportModalOpen/.test(keyDownBody), 'useAppCommands.tsx web fallback must map Cmd+E to Export Modal');
 
 for (const forbidden of ['"Büyütmek için tıklayın"', '"Kapat"', '<span>Not</span>', '<span>İpucu</span>', '<span>Önemli</span>', '<span>Uyarı</span>', '<span>Dikkat</span>']) {
   assert(!previewSource.includes(forbidden), `Preview.tsx must not contain hardcoded Turkish string: ${forbidden}`);
@@ -2612,12 +2616,12 @@ export const example = true
     'App.tsx must pass resolvedTheme to child components'
   );
   assert(
-    appSource.includes("e.altKey && e.key.toLowerCase() === 'z'"),
-    'App.tsx must bind Zen/Focus mode web fallback to CmdOrCtrl+Alt+Z'
+    useAppCommandsSource.includes("e.altKey && e.key.toLowerCase() === 'z'"),
+    'useAppCommands.tsx must bind Zen/Focus mode web fallback to CmdOrCtrl+Alt+Z'
   );
   assert(
-    !/e\.shiftKey\s*&&\s*(?:e\.key\.toLowerCase\(\)|lower)\s*===\s*['"]z['"]/.test(appSource),
-    'App.tsx must NEVER bind Cmd+Shift+Z (Redo) to Zen Mode'
+    !/e\.shiftKey\s*&&\s*(?:e\.key\.toLowerCase\(\)|lower)\s*===\s*['"]z['"]/.test(useAppCommandsSource),
+    'useAppCommands.tsx must NEVER bind Cmd+Shift+Z (Redo) to Zen Mode'
   );
   for (const menuId of [
     'toggle-zen-mode',
@@ -2625,7 +2629,7 @@ export const example = true
     'toggle-scroll-sync',
     'format-table'
   ]) {
-    assert(appSource.includes(`'${menuId}'`), `App.tsx onMenuCommand must handle ${menuId}`);
+    assert(useAppCommandsSource.includes(`'${menuId}'`), `useAppCommands.tsx onMenuCommand must handle ${menuId}`);
   }
   assert(appSource.includes('zen-mode') && appSource.includes('zen-exit-pill'), 'App.tsx must render zen-mode class and exit pill');
 
@@ -2914,8 +2918,8 @@ export const example = true
   assert(!richTextCopySource.includes('exportRenderer') && !richTextCopySource.includes('?raw'), 'richTextCopy.ts must remain pure');
   assert(!/import\s+[^'"]*exportRenderer/.test(exportModalSource), 'ExportModal.tsx must not statically import exportRenderer');
   assert(!/import\s+[^'"]*exportRenderer/.test(appSource), 'App.tsx must not statically import exportRenderer');
-  assert(appSource.includes("'copy-rich-text'"), 'App.tsx must handle copy-rich-text menu command');
-  assert(appSource.includes("e.code === 'KeyC'") && appSource.includes('e.altKey'), 'App.tsx must bind Cmd+Alt+C web fallback with e.code === KeyC for macOS');
+  assert(useAppCommandsSource.includes("'copy-rich-text'"), 'useAppCommands.tsx must handle copy-rich-text menu command');
+  assert(useAppCommandsSource.includes("e.code === 'KeyC'") && useAppCommandsSource.includes('e.altKey'), 'useAppCommands.tsx must bind Cmd+Alt+C web fallback with e.code === KeyC for macOS');
   assert(appSource.split(/\r?\n/).length < 700, `App.tsx must remain < 700 lines, found ${appSource.split(/\r?\n/).length}`);
 
   console.log('✓ Phase 2 Task 5 HTML pagination templates & Rich Text Copy tests passed');
@@ -3523,6 +3527,104 @@ export const example = true
   );
 
   console.log(`✓ Phase 3 Task 1 Live Preview inline parser tests passed (stress: ${stressElapsedMs.toFixed(2)} ms)`);
+}
+
+// Phase 3 Task 2: CM6 livePreviewExtension, live ViewMode (Cmd+4), and useAppCommands source-contract tests
+{
+  const livePreviewExtSource = await fs.readFile(path.resolve('src/components/livePreviewExtension.ts'), 'utf-8');
+  assert(
+    /export function createLivePreviewExtension\b/.test(livePreviewExtSource),
+    'livePreviewExtension.ts must export createLivePreviewExtension'
+  );
+  assert(
+    livePreviewExtSource.includes('view.visibleRanges'),
+    'livePreviewExtension.ts must scope decoration rebuilds to view.visibleRanges'
+  );
+  assert(
+    livePreviewExtSource.includes('view.composing') &&
+      livePreviewExtSource.includes('compositionstart') &&
+      livePreviewExtSource.includes('compositionend'),
+    'livePreviewExtension.ts must guard IME composition with view.composing, compositionstart, and compositionend'
+  );
+  assert(
+    !/\.dispatch\s*\(\s*\{[\s\S]*?\bchanges\b/.test(livePreviewExtSource),
+    'livePreviewExtension.ts must NEVER dispatch document edits (changes)'
+  );
+  assert(
+    livePreviewExtSource.includes('Decoration.mark') && livePreviewExtSource.includes('Decoration.replace'),
+    'livePreviewExtension.ts must apply visual Decoration.mark and Decoration.replace'
+  );
+  assert(
+    livePreviewExtSource.includes('getExternalLinkHref') && livePreviewExtSource.includes('parseRelativeMarkdownLink'),
+    'livePreviewExtension.ts must validate clicked links via getExternalLinkHref and parseRelativeMarkdownLink'
+  );
+
+  assert(
+    /export function useAppCommands\b/.test(useAppCommandsSource),
+    'src/hooks/useAppCommands.tsx must export useAppCommands'
+  );
+  assert(
+    useAppCommandsSource.includes("'view-live'") &&
+      useAppCommandsSource.includes("'4'") &&
+      useAppCommandsSource.includes("'cmd-live-view'"),
+    'useAppCommands.tsx must wire view-live menu command, Cmd+4 fallback, and cmd-live-view command item'
+  );
+
+  const electronDtsSource = await fs.readFile(path.resolve('src/types/electron.d.ts'), 'utf-8');
+  assert(
+    /export type ViewMode = 'editor' \| 'split' \| 'preview' \| 'live';/.test(electronDtsSource),
+    "src/types/electron.d.ts ViewMode must include 'live'"
+  );
+
+  assert(
+    editorSource.includes('livePreviewCompartment') &&
+      editorSource.includes('livePreview?: boolean') &&
+      editorSource.includes('createLivePreviewExtension'),
+    'Editor.tsx must define livePreviewCompartment, accept livePreview prop, and use createLivePreviewExtension'
+  );
+
+  const titleBarSource = await fs.readFile(path.resolve('src/components/TitleBar.tsx'), 'utf-8');
+  assert(
+    titleBarSource.includes("onViewModeChange('live')") && titleBarSource.includes("t('titlebar.live')"),
+    'TitleBar.tsx must render the 4th Live view mode button'
+  );
+
+  assert(
+    /import\s*\{[^}]*\buseAppCommands\b[^}]*\}\s*from\s*['"]\.\/hooks\/useAppCommands['"]/.test(appSource),
+    'App.tsx must import useAppCommands from ./hooks/useAppCommands'
+  );
+  assert(
+    appSource.includes("viewMode === 'live'") && appSource.includes('livePreview={'),
+    'App.tsx must handle viewMode === live and pass livePreview to Editor'
+  );
+  const appLineCount = appSource.split(/\r?\n/).length;
+  assert(appLineCount < 650, `src/App.tsx must be < 650 lines after useAppCommands extraction, found ${appLineCount}`);
+
+  assert(
+    /"view-live"[\s\S]*?Some\("CmdOrCtrl\+4"\)/.test(menuRsSource),
+    'src-tauri/src/menu.rs must define view-live bound to CmdOrCtrl+4'
+  );
+
+  for (const key of ['titlebar.live', 'titlebar.liveMode', 'command.liveMode']) {
+    assert(translations.tr[key]?.length > 0, `Turkish translation for "${key}" must exist`);
+    assert(translations.en[key]?.length > 0, `English translation for "${key}" must exist`);
+  }
+
+  for (const cls of [
+    '.cm-lp-hidden',
+    '.cm-lp-heading',
+    '.cm-lp-strong',
+    '.cm-lp-em',
+    '.cm-lp-strike',
+    '.cm-lp-code',
+    '.cm-lp-link',
+    '.cm-lp-blockquote',
+    '.cm-lp-checkbox'
+  ]) {
+    assert(indexCssContent.includes(cls), `src/index.css must style ${cls}`);
+  }
+
+  console.log('✓ Phase 3 Task 2 Live Preview CM6 extension & useAppCommands source-contract tests passed');
 }
 
 console.log('\nAll automated tests passed successfully! 🎉');

@@ -37,6 +37,7 @@ export const translations: Record<Language, Translations> = {
     'titlebar.editorOnly': 'Sadece Editör (Cmd+1)',
     'titlebar.splitView': 'Bölünmüş Ekran (Cmd+2)',
     'titlebar.previewOnly': 'Sadece Önizleme (Cmd+3)',
+    'titlebar.liveMode': 'Canlı Önizleme (Cmd+4)',
     'titlebar.commandPalette': 'Komut Paleti (Cmd+P)',
     'titlebar.export': 'Dışa Aktar (HTML / PDF) (Cmd+E)',
     'titlebar.ocr': "PDF'ten Metin Aktar (OCR)",
@@ -50,6 +51,7 @@ export const translations: Record<Language, Translations> = {
     'titlebar.editor': 'Editör',
     'titlebar.split': 'Bölünmüş',
     'titlebar.preview': 'Önizleme',
+    'titlebar.live': 'Canlı',
 
     // Sidebar
     'sidebar.filesTab': 'Dosyalar',
@@ -166,6 +168,7 @@ export const translations: Record<Language, Translations> = {
     'command.editorOnly': 'Yalnızca Editör Görünümüne Geç',
     'command.splitView': 'Bölünmüş Ekran Görünümüne Geç (Canlı Önizleme)',
     'command.previewOnly': 'Yalnızca Önizleme Görünümüne Geç',
+    'command.liveMode': 'Canlı Önizleme Görünümüne Geç',
     'command.find': 'Belgede Bul / Değiştir...',
     'command.zoomIn': 'Yazı Boyutunu Büyüt',
     'command.zoomOut': 'Yazı Boyutunu Küçült',
@@ -433,6 +436,7 @@ export const translations: Record<Language, Translations> = {
     'titlebar.editorOnly': 'Editor Only (Cmd+1)',
     'titlebar.splitView': 'Split View (Cmd+2)',
     'titlebar.previewOnly': 'Preview Only (Cmd+3)',
+    'titlebar.liveMode': 'Live Preview (Cmd+4)',
     'titlebar.commandPalette': 'Command Palette (Cmd+P)',
     'titlebar.export': 'Export (HTML / PDF) (Cmd+E)',
     'titlebar.ocr': 'Import PDF (OCR)',
@@ -446,6 +450,7 @@ export const translations: Record<Language, Translations> = {
     'titlebar.editor': 'Editor',
     'titlebar.split': 'Split',
     'titlebar.preview': 'Preview',
+    'titlebar.live': 'Live',
 
     // Sidebar
     'sidebar.filesTab': 'Files',
@@ -562,6 +567,7 @@ export const translations: Record<Language, Translations> = {
     'command.editorOnly': 'Switch to Editor Only View',
     'command.splitView': 'Switch to Split View (Live Preview)',
     'command.previewOnly': 'Switch to Preview Only View',
+    'command.liveMode': 'Switch to Live Preview View',
     'command.find': 'Find / Replace in Document...',
     'command.zoomIn': 'Zoom In Font Size',
     'command.zoomOut': 'Zoom Out Font Size',

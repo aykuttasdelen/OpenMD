@@ -18,6 +18,8 @@ import { openSearchPanel, searchKeymap } from '@codemirror/search';
 import { useTranslation } from '../i18n/LanguageContext';
 import { computeSmartEnter, computeListIndent } from '../utils/editorCommands';
 import { findMarkdownTableRange, formatGfmTable } from '../utils/tableFormatter';
+import { getOpenMDAPI } from '../api/tauriBridge';
+import { createLivePreviewExtension } from './livePreviewExtension';
 
 export interface EditorHandle {
   insertText: (prefix: string, suffix?: string, defaultText?: string) => void;
@@ -36,9 +38,12 @@ interface EditorProps {
   theme: 'dark' | 'light' | 'auto';
   fontSize?: number;
   typewriterMode?: boolean;
+  livePreview?: boolean;
+  activeFilePath?: string;
   baseDir?: string;
   onPasteImage?: (file: File) => Promise<string | null>;
   onImageSaved?: (savedPath: string) => void;
+  onNavigateRelativeLink?: (targetPath: string, hash: string | null) => void;
   onChange: (value: string, docId?: string) => void;
   onScroll?: (scrollPercentage: number) => void;
   onScrollLine?: (line: number) => void;
@@ -170,9 +175,12 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
   theme,
   fontSize = 14,
   typewriterMode = false,
+  livePreview = false,
+  activeFilePath,
   baseDir,
   onPasteImage,
   onImageSaved,
+  onNavigateRelativeLink,
   onChange,
   onScroll,
   onScrollLine,
@@ -184,6 +192,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
   const themeCompartment = useRef(new Compartment());
   const fontSizeCompartment = useRef(new Compartment());
   const typewriterCompartment = useRef(new Compartment());
+  const livePreviewCompartment = useRef(new Compartment());
   const isUpdatingFromProp = useRef(false);
   const imageAltRef = useRef(t('editor.imageAlt'));
 
@@ -197,9 +206,12 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
   const themeRef = useRef(theme);
   const fontSizeRef = useRef(fontSize);
   const typewriterModeRef = useRef(Boolean(typewriterMode));
+  const livePreviewRef = useRef(Boolean(livePreview));
+  const activeFilePathRef = useRef(activeFilePath);
   const baseDirRef = useRef(baseDir);
   const onPasteImageRef = useRef(onPasteImage);
   const onImageSavedRef = useRef(onImageSaved);
+  const onNavigateRelativeLinkRef = useRef(onNavigateRelativeLink);
 
   useEffect(() => {
     onChangeRef.current = onChange;
@@ -230,6 +242,14 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
   }, [typewriterMode]);
 
   useEffect(() => {
+    livePreviewRef.current = Boolean(livePreview);
+  }, [livePreview]);
+
+  useEffect(() => {
+    activeFilePathRef.current = activeFilePath;
+  }, [activeFilePath]);
+
+  useEffect(() => {
     baseDirRef.current = baseDir;
   }, [baseDir]);
 
@@ -240,6 +260,10 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
   useEffect(() => {
     onImageSavedRef.current = onImageSaved;
   }, [onImageSaved]);
+
+  useEffect(() => {
+    onNavigateRelativeLinkRef.current = onNavigateRelativeLink;
+  }, [onNavigateRelativeLink]);
 
   useEffect(() => {
     imageAltRef.current = t('editor.imageAlt');
@@ -362,10 +386,34 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
     );
   };
 
+  const getLivePreviewExtension = (enabled: boolean) => {
+    if (!enabled) return [];
+    return [
+      EditorView.editorAttributes.of({ class: 'cm-live-preview' }),
+      createLivePreviewExtension({
+        getActiveFilePath: () => activeFilePathRef.current,
+        onOpenExternalUrl: (url) => {
+          const api = getOpenMDAPI();
+          if (api?.openExternalUrl) {
+            void api.openExternalUrl(url).catch((err) => {
+              console.warn('Failed to open external URL:', err);
+            });
+          } else {
+            window.open(url, '_blank', 'noopener,noreferrer');
+          }
+        },
+        onNavigateRelativeLink: (targetPath, hash) => {
+          onNavigateRelativeLinkRef.current?.(targetPath, hash);
+        },
+      }),
+    ];
+  };
+
   const createExtensions = (
     currentTheme: 'dark' | 'light' | 'auto',
     currentSize: number,
-    currentTypewriter: boolean
+    currentTypewriter: boolean,
+    currentLivePreview: boolean
   ) => {
     const isDarkMode = currentTheme === 'dark' || (currentTheme === 'auto' && (typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches));
 
@@ -549,6 +597,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
       themeCompartment.current.of(isDarkMode ? oneDark : []),
       fontSizeCompartment.current.of(getFontSizeTheme(currentSize)),
       typewriterCompartment.current.of(getTypewriterTheme(currentTypewriter)),
+      livePreviewCompartment.current.of(getLivePreviewExtension(currentLivePreview)),
       baseTheme,
       updateListener,
       domHandlers,
@@ -562,7 +611,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
 
     const state = EditorState.create({
       doc: value,
-      extensions: createExtensions(theme, fontSize, Boolean(typewriterMode))
+      extensions: createExtensions(theme, fontSize, Boolean(typewriterMode), Boolean(livePreview))
     });
 
     tabStatesRef.current.set(docId, state);
@@ -620,7 +669,8 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
     const reconfigureEffects = [
       themeCompartment.current.reconfigure(isDarkMode ? oneDark : []),
       fontSizeCompartment.current.reconfigure(getFontSizeTheme(fontSize)),
-      typewriterCompartment.current.reconfigure(getTypewriterTheme(Boolean(typewriterMode)))
+      typewriterCompartment.current.reconfigure(getTypewriterTheme(Boolean(typewriterMode))),
+      livePreviewCompartment.current.reconfigure(getLivePreviewExtension(Boolean(livePreview)))
     ];
 
     const existingState = tabStatesRef.current.get(docId);
@@ -642,7 +692,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
     } else {
       const newState = EditorState.create({
         doc: value,
-        extensions: createExtensions(theme, fontSize, Boolean(typewriterMode))
+        extensions: createExtensions(theme, fontSize, Boolean(typewriterMode), Boolean(livePreview))
       });
       tabStatesRef.current.set(docId, newState);
       view.setState(newState);
@@ -660,7 +710,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
     }
 
     isUpdatingFromProp.current = false;
-  }, [docId, value, theme, fontSize, typewriterMode]);
+  }, [docId, value, theme, fontSize, typewriterMode, livePreview]);
 
   // Update theme when changed
   useEffect(() => {
@@ -698,6 +748,16 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
       });
     }
   }, [typewriterMode]);
+
+  // Update live preview mode when changed
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+
+    view.dispatch({
+      effects: livePreviewCompartment.current.reconfigure(getLivePreviewExtension(Boolean(livePreview)))
+    });
+  }, [livePreview, activeFilePath]);
 
   return <div ref={containerRef} style={{ height: '100%', width: '100%', overflow: 'hidden' }} />;
 });

@@ -4,6 +4,7 @@ import {
   Columns2, 
   FileEdit, 
   Eye, 
+  PenLine,
   Sun, 
   Moon, 
   Save, 
@@ -144,6 +145,14 @@ export const TitleBar: React.FC<TitleBarProps> = React.memo(({
           >
             <Eye size={14} />
             <span>{t('titlebar.preview')}</span>
+          </button>
+          <button 
+            className={`view-mode-btn ${viewMode === 'live' ? 'active' : ''}`}
+            onClick={() => onViewModeChange('live')}
+            title={t('titlebar.liveMode')}
+          >
+            <PenLine size={14} />
+            <span>{t('titlebar.live')}</span>
           </button>
         </div>
 

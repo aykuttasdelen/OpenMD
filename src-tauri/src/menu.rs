@@ -211,6 +211,7 @@ pub fn build_app_menu(
             &MenuItem::with_id(app, "view-editor", if is_english { "Editor Only" } else { "Yalnızca Editör Modu" }, true, Some("CmdOrCtrl+1"))?,
             &MenuItem::with_id(app, "view-split", if is_english { "Split View" } else { "Bölünmüş Ekran (Editör & Önizleme)" }, true, Some("CmdOrCtrl+2"))?,
             &MenuItem::with_id(app, "view-preview", if is_english { "Preview Only" } else { "Yalnızca Önizleme Modu" }, true, Some("CmdOrCtrl+3"))?,
+            &MenuItem::with_id(app, "view-live", if is_english { "Live Preview" } else { "Canlı Önizleme" }, true, Some("CmdOrCtrl+4"))?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "toggle-zen-mode", if is_english { "Focus Mode" } else { "Odak Modu" }, true, Some("CmdOrCtrl+Alt+Z"))?,
             &MenuItem::with_id(app, "toggle-typewriter-mode", if is_english { "Typewriter Mode" } else { "Daktilo Modu" }, true, None::<&str>)?,
